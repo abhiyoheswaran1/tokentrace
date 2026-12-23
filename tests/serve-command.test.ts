@@ -202,3 +202,49 @@ describe("status command", () => {
     });
   });
 });
+
+describe("run command", () => {
+  it("maps signal-terminated child processes to a non-zero exit code and flushes stdio on close", async () => {
+    const home = await tempHome();
+    const env = {
+      ...process.env,
+      TOKENTRACE_HOME: home
+    };
+
+    const killed = spawnSync(
+      process.execPath,
+      ["bin/tokentrace.js", "run", process.execPath, "-e", "process.kill(process.pid, 'SIGKILL')"],
+      {
+        cwd: process.cwd(),
+        encoding: "utf8",
+        timeout: 30_000,
+        env
+      }
+    );
+
+    expect(killed.status).toBe(1);
+    expect(killed.stdout).toContain("exit code: 1");
+
+    const ok = spawnSync(
+      process.execPath,
+      ["bin/tokentrace.js", "run", process.execPath, "-e", "process.stdout.write('hello-wrapper\\n')"],
+      {
+        cwd: process.cwd(),
+        encoding: "utf8",
+        timeout: 30_000,
+        env
+      }
+    );
+
+    expect(ok.status).toBe(0);
+    expect(ok.stdout).toContain("hello-wrapper");
+    expect(ok.stdout).toContain("exit code: 0");
+
+    const runsLog = await fs.readFile(path.join(home, "wrapper-runs", "runs.jsonl"), "utf8");
+    const entries = runsLog.trim().split("\n").map((line) => JSON.parse(line));
+    expect(entries).toHaveLength(2);
+    expect(entries[0].exit_code).toBe(1);
+    expect(entries[1].exit_code).toBe(0);
+    expect(entries[1].stdout_bytes).toBeGreaterThanOrEqual("hello-wrapper\n".length);
+  });
+});

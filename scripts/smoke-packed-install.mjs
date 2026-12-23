@@ -48,6 +48,7 @@ function parsePackOutput(stdout) {
 }
 
 const requiredPackageFiles = [
+  "middleware.ts",
   "TOKENTRACE_AGENT.md",
   "llms.txt",
   "docs/agent-adoption.md",

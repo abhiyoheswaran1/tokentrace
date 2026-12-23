@@ -56,7 +56,6 @@ export function createCliContext({
 
   function runtimeEnv(env: NodeJS.ProcessEnv = process.env): CliRuntimeEnv {
     const dataDir = appDataDir(env);
-    fs.mkdirSync(dataDir, { recursive: true });
     const dbPath = path.join(dataDir, "tokentrace.db");
     return {
       ...env,

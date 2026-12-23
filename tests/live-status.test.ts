@@ -88,4 +88,38 @@ describe("live status snapshots", () => {
     expect(renderLiveStatusLine(status, { mode: "wide" })).toContain("input 100");
     expect(renderLiveStatusLine(status, { mode: "wide" })).toContain("cache read 900");
   });
+
+  it("does not overcount interactions or unknownCostInteractions for empty sessions", async () => {
+    const { getLiveStatusSnapshot, renderLiveStatusLine, sqlite } = await loadLiveStatus();
+
+    sqlite.prepare("INSERT INTO providers (id, name, type) VALUES ('anthropic', 'Anthropic', 'llm-provider')").run();
+    sqlite.prepare("INSERT INTO tools (id, provider_id, name) VALUES ('claude-code', 'anthropic', 'Claude Code')").run();
+    sqlite.prepare("INSERT INTO sessions (id, source_id, tool_id, source_file) VALUES ('empty-session', 'empty-source', 'claude-code', '/tmp/empty.jsonl')").run();
+
+    const emptyOnly = getLiveStatusSnapshot();
+    expect(emptyOnly.sessions).toBe(1);
+    expect(emptyOnly.interactions).toBe(0);
+    expect(emptyOnly.unknownCostInteractions).toBe(0);
+    expect(emptyOnly.totalCost).toBeNull();
+    expect(renderLiveStatusLine(emptyOnly, { mode: "compact" })).toBe("TT | all | 0 tok | Unknown | 0 unk");
+
+    sqlite.prepare("INSERT INTO sessions (id, source_id, tool_id, source_file) VALUES ('populated-session', 'populated-source', 'claude-code', '/tmp/populated.jsonl')").run();
+    sqlite.prepare("INSERT INTO models (id, provider_id, name, input_token_price, output_token_price, currency) VALUES ('model-1', 'anthropic', 'claude-sonnet-4-5', 3, 15, 'USD')").run();
+    sqlite
+      .prepare(
+        `INSERT INTO interactions
+          (id, source_id, session_id, role, model_id, input_tokens, output_tokens,
+           cache_read_tokens, cache_write_tokens, total_tokens, token_confidence, cost)
+         VALUES
+          ('i1', 'i1-source', 'populated-session', 'assistant', 'model-1', 100, 50, 0, 0, 150, 'exact', 0.01),
+          ('i2', 'i2-source', 'populated-session', 'assistant', 'model-1', 20, 10, 0, 0, 30, 'exact', NULL)`
+      )
+      .run();
+
+    const mixed = getLiveStatusSnapshot();
+    expect(mixed.sessions).toBe(2);
+    expect(mixed.interactions).toBe(2);
+    expect(mixed.unknownCostInteractions).toBe(1);
+    expect(mixed.totalCost).toBe(0.01);
+  });
 });

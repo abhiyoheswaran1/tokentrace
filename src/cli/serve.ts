@@ -36,6 +36,23 @@ export function isLoopbackHostname(hostname: unknown): boolean {
   return LOOPBACK_HOSTNAMES.has(String(hostname ?? "").trim().toLowerCase());
 }
 
+export function normalizeBindHostname(hostname: string): string {
+  const trimmed = hostname.trim();
+  if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
+    return trimmed.slice(1, -1);
+  }
+  return trimmed;
+}
+
+export function formatUrlHostname(hostname: string): string {
+  const bindHost = normalizeBindHostname(hostname);
+  return bindHost.includes(":") ? `[${bindHost}]` : bindHost;
+}
+
+export function formatServeUrl(hostname: string, port: number): string {
+  return `http://${formatUrlHostname(hostname)}:${port}`;
+}
+
 /**
  * The dashboard ships no authentication, so binding it to anything other than
  * loopback exposes local AI usage data and the file-preview endpoints to the
@@ -140,15 +157,16 @@ export function formatServeError(
 }
 
 export async function resolveServePort(options: ServeOptions): Promise<ResolvedServePort> {
+  const bindHost = normalizeBindHostname(options.hostname);
   if (options.port != null) {
-    const availablePort = await getPort({ port: options.port, host: options.hostname });
+    const availablePort = await getPort({ port: options.port, host: bindHost });
     if (availablePort !== options.port) {
-      throw new Error(`Requested port ${options.port} is busy on ${options.hostname}.`);
+      throw new Error(`Requested port ${options.port} is busy on ${bindHost}.`);
     }
     return { port: options.port, fixed: true };
   }
 
-  const port = await getPort({ port: portNumbers(3030, 3999), host: options.hostname });
+  const port = await getPort({ port: portNumbers(3030, 3999), host: bindHost });
   return { port, fixed: false };
 }
 
@@ -160,6 +178,7 @@ export async function serve(context: CliContext, args: readonly string[] = []): 
   }
 
   const hostname = options.hostname;
+  const bindHost = normalizeBindHostname(hostname);
   let port = options.port;
   let child: ChildProcess | null = null;
 
@@ -179,20 +198,20 @@ export async function serve(context: CliContext, args: readonly string[] = []): 
     if (!resolvedPort.fixed && port !== 3030) {
       startupProgress("Port selected", `3030 was unavailable, using ${port}`);
     }
-    const url = `http://${hostname}:${port}`;
+    const url = formatServeUrl(bindHost, port);
 
     startupProgress("Starting dashboard", url);
     console.log("Press Ctrl+C to stop the server.");
 
     child = spawn(
       process.execPath,
-      [context.nextBin(), "start", "--hostname", hostname, "--port", String(port)],
+      [context.nextBin(), "start", "--hostname", bindHost, "--port", String(port)],
       {
         cwd: dashboardRoot,
         env: {
           ...context.runtimeEnv(),
           PORT: String(port),
-          HOSTNAME: hostname
+          HOSTNAME: bindHost
         },
         stdio: "inherit"
       }
@@ -214,7 +233,7 @@ export async function serve(context: CliContext, args: readonly string[] = []): 
       console.log(`Open this URL in your browser: ${url}`);
     }
   } catch (error) {
-    console.error(formatServeError(error, { hostname, port }));
+    console.error(formatServeError(error, { hostname: bindHost, port }));
     if (child && !child.killed) child.kill("SIGINT");
     process.exit(1);
   }

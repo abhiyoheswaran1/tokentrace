@@ -65,6 +65,7 @@ for (const entry of blockedPackageEntries) {
 }
 
 const requiredPackageFiles = [
+  "middleware.ts",
   "TOKENTRACE_AGENT.md",
   "llms.txt",
   "docs/chatgpt-app/manual-release-steps.md",
