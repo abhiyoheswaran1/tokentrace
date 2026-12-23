@@ -36,10 +36,11 @@ function dependencyModulesDir(context: CliContext): string {
   return localNodeModules;
 }
 
-function copyDashboardSource(context: CliContext, targetRoot: string): void {
+export function copyDashboardSource(context: CliContext, targetRoot: string): void {
   const directories = ["app", "components", "pricing", "public", "src"];
   const files = [
     "components.json",
+    "middleware.ts",
     "next.config.mjs",
     "package.json",
     "postcss.config.mjs",
@@ -148,6 +149,7 @@ export async function initializeDatabase(
   { quiet = false, refreshPrices = true }: InitializeDatabaseOptions = {}
 ): Promise<void> {
   const env = context.runtimeEnv();
+  fs.mkdirSync(env.TOKENTRACE_APP_DATA_DIR, { recursive: true });
   if (!quiet) {
     console.log(`TokenTrace data: ${env.TOKENTRACE_APP_DATA_DIR}`);
   }

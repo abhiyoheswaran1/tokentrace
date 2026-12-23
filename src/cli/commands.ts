@@ -30,7 +30,7 @@ async function scan(context: CliContext, args: readonly string[]): Promise<void>
 }
 
 async function agent(context: CliContext, args: readonly string[]): Promise<void> {
-  await runNodeScript(context, "agent", args, { env: process.env });
+  await runNodeScript(context, "agent", args);
 }
 
 async function roadmap(context: CliContext, args: readonly string[]): Promise<void> {
@@ -40,18 +40,18 @@ async function roadmap(context: CliContext, args: readonly string[]): Promise<vo
 async function mcp(context: CliContext, args: readonly string[]): Promise<void> {
   if (args.length) {
     if (args[0] === "selftest" && (args.length === 1 || (args.length === 2 && args[1] === "--json"))) {
-      await runNodeScript(context, "mcp", args, { env: process.env });
+      await runNodeScript(context, "mcp", args);
       return;
     }
     console.error("Usage: tokentrace mcp");
     console.error("   or: tokentrace mcp selftest --json");
     process.exit(1);
   }
-  await runNodeScript(context, "mcp", [], { env: process.env });
+  await runNodeScript(context, "mcp", []);
 }
 
 async function chatGptApp(context: CliContext, args: readonly string[]): Promise<void> {
-  await runNodeScript(context, "chatgpt-app", args, { env: process.env });
+  await runNodeScript(context, "chatgpt-app", args);
 }
 
 async function doctor(context: CliContext, args: readonly string[]): Promise<void> {
@@ -213,7 +213,7 @@ async function runWrapped(context: CliContext, args: readonly string[]): Promise
 
   const exitCode = await new Promise<number>((resolve, reject) => {
     child.on("error", reject);
-    child.on("exit", (code) => resolve(code ?? 0));
+    child.on("close", (code, signal) => resolve(code ?? (signal ? 1 : 0)));
   });
 
   const endedAt = new Date();

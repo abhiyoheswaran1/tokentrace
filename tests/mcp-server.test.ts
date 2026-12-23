@@ -398,4 +398,78 @@ describe("TokenTrace MCP server", () => {
     ]);
     expect(payload.mutatedLocalState).toBe(false);
   });
+
+  it("uses appDataDir() DB for mcp and agent commands when only TOKENTRACE_HOME is set", async () => {
+    const home = await tempDir();
+    const childEnv: NodeJS.ProcessEnv = { ...process.env, TOKENTRACE_HOME: home };
+    delete childEnv.TOKENTRACE_DB;
+    delete childEnv.DATABASE_URL;
+
+    const scanResult = spawnSync(
+      process.execPath,
+      ["bin/tokentrace.js", "scan", "--json", "fixtures/generic-jsonl"],
+      {
+        cwd: process.cwd(),
+        encoding: "utf8",
+        timeout: 90_000,
+        env: childEnv
+      }
+    );
+    expect(scanResult.status).toBe(0);
+    const scanSummary = JSON.parse(scanResult.stdout);
+    expect(scanSummary.recordsImported).toBeGreaterThanOrEqual(1);
+
+    const mcpInput = `${[
+      { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18" } },
+      { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "get_status", arguments: {} } }
+    ]
+      .map((message) => JSON.stringify(message))
+      .join("\n")}\n`;
+    const mcpResult = spawnSync(process.execPath, ["bin/tokentrace.js", "mcp"], {
+      cwd: process.cwd(),
+      encoding: "utf8",
+      input: mcpInput,
+      timeout: 90_000,
+      env: childEnv
+    });
+    expect(mcpResult.status).toBe(0);
+    expect(mcpResult.stderr).toBe("");
+    const mcpResponses = mcpResult.stdout
+      .split("\n")
+      .map((line) => line.trim())
+      .filter(Boolean)
+      .map((line) => JSON.parse(line));
+    const statusPayload = parseToolPayload(mcpResponses[1]);
+    expect(statusPayload.data.interactions).toBeGreaterThanOrEqual(1);
+
+    const handoffResult = spawnSync(
+      process.execPath,
+      ["bin/tokentrace.js", "agent", "--handoff", "--json"],
+      {
+        cwd: process.cwd(),
+        encoding: "utf8",
+        timeout: 60_000,
+        env: childEnv
+      }
+    );
+    expect(handoffResult.status).toBe(0);
+    expect(handoffResult.stderr).toBe("");
+    const handoff = JSON.parse(handoffResult.stdout);
+    expect(handoff.scan.recordsImported).toBeGreaterThanOrEqual(1);
+
+    const actionsResult = spawnSync(
+      process.execPath,
+      ["bin/tokentrace.js", "agent", "--actions", "--json"],
+      {
+        cwd: process.cwd(),
+        encoding: "utf8",
+        timeout: 60_000,
+        env: childEnv
+      }
+    );
+    expect(actionsResult.status).toBe(0);
+    expect(actionsResult.stderr).toBe("");
+    const actionsPayload = JSON.parse(actionsResult.stdout);
+    expect(actionsPayload.actions.some((entry: { command: string }) => entry.command === "scan")).toBe(true);
+  });
 });

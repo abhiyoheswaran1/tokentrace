@@ -1,6 +1,10 @@
-import { readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import os from "node:os";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import packageJson from "@/package.json";
+import { createCliContext } from "@/src/cli/context.js";
+import { copyDashboardSource } from "@/src/cli/runtime.js";
 import { describe, expect, it } from "vitest";
 
 describe("package trust policy", () => {
@@ -80,6 +84,7 @@ describe("package trust policy", () => {
     expect(packageJson.files).toEqual(
       expect.arrayContaining([
         "bin",
+        "middleware.ts",
         "TOKENTRACE_AGENT.md",
         "llms.txt",
         "docs/CHATGPT_APP_RELEASE.md",
@@ -91,10 +96,26 @@ describe("package trust policy", () => {
     );
   });
 
+  it("ships middleware.ts in the copied dashboard runtime", () => {
+    const context = createCliContext({
+      binMetaUrl: pathToFileURL(join(process.cwd(), "bin", "tokentrace.js")).href
+    });
+    const targetRoot = mkdtempSync(join(os.tmpdir(), "tokentrace-dashboard-copy-"));
+
+    try {
+      copyDashboardSource(context, targetRoot);
+      expect(existsSync(join(targetRoot, "middleware.ts"))).toBe(true);
+      expect(existsSync(join(targetRoot, "next.config.mjs"))).toBe(true);
+    } finally {
+      rmSync(targetRoot, { recursive: true, force: true });
+    }
+  });
+
   it("package inspection enforces the release-hardening payload contract", () => {
     const inspectScript = readFileSync(join(process.cwd(), "scripts/package-inspect.mjs"), "utf8");
 
     expect(inspectScript).toContain("requiredPackageFiles");
+    expect(inspectScript).toContain("middleware.ts");
     expect(inspectScript).toContain("TOKENTRACE_AGENT.md");
     expect(inspectScript).toContain("docs/CHATGPT_APP_RELEASE.md");
     expect(inspectScript).toContain("docs/CHATGPT_APP_PROTOTYPE.md");

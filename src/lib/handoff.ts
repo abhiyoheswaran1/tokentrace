@@ -80,7 +80,7 @@ export function buildHandoffEnvelope(): HandoffEnvelope {
   if ((analytics?.summary.unknownCostInteractions ?? 0) > 0) {
     suggestedNextActions.push({
       label: "Refresh model rates",
-      command: "tokentrace doctor refresh-prices"
+      command: "tokentrace pricing refresh"
     });
   }
   if (suggestedNextActions.length === 0) {
@@ -101,15 +101,17 @@ export function buildHandoffEnvelope(): HandoffEnvelope {
   };
 }
 
-function inferConfidence(summary: { totalTokens: number; unknownCostInteractions: number } | null) {
-  if (!summary || summary.totalTokens === 0) {
+function inferConfidence(
+  summary: { totalTokens: number; interactions: number; unknownCostInteractions: number } | null
+) {
+  if (!summary || (summary.interactions === 0 && summary.totalTokens === 0)) {
     return { overall: "unknown" as const, drivers: ["No imported usage yet"] };
   }
   const drivers: string[] = [];
   if (summary.unknownCostInteractions > 0) {
     drivers.push(`${summary.unknownCostInteractions} unknown-cost interactions still pending`);
   }
-  const ratio = summary.unknownCostInteractions / Math.max(summary.totalTokens, 1);
+  const ratio = summary.unknownCostInteractions / Math.max(summary.interactions, 1);
   const overall = ratio > 0.05 ? ("low" as const) : ratio > 0 ? ("medium" as const) : ("high" as const);
   return { overall, drivers };
 }

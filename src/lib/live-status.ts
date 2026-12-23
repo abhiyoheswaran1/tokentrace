@@ -50,7 +50,7 @@ export function getLiveStatusSnapshot(options: { sourceFile?: string | null } = 
     .prepare(
       `SELECT
         COUNT(DISTINCT s.id) AS sessions,
-        COUNT(*) AS interactions,
+        COUNT(i.id) AS interactions,
         COALESCE(SUM(i.total_tokens), 0) AS totalTokens,
         COALESCE(SUM(i.input_tokens), 0) AS inputTokens,
         COALESCE(SUM(i.output_tokens), 0) AS outputTokens,
@@ -61,7 +61,7 @@ export function getLiveStatusSnapshot(options: { sourceFile?: string | null } = 
         COALESCE(SUM(i.cost), 0) AS totalCost,
         COALESCE(SUM(CASE WHEN i.cost_estimated = 0 AND i.cost IS NOT NULL THEN i.cost ELSE 0 END), 0) AS exactCost,
         COALESCE(SUM(CASE WHEN i.cost_estimated = 1 AND i.cost IS NOT NULL THEN i.cost ELSE 0 END), 0) AS estimatedCost,
-        COALESCE(SUM(CASE WHEN i.cost IS NULL THEN 1 ELSE 0 END), 0) AS unknownCostInteractions
+        COALESCE(SUM(CASE WHEN i.id IS NOT NULL AND i.cost IS NULL THEN 1 ELSE 0 END), 0) AS unknownCostInteractions
        FROM sessions s
        LEFT JOIN interactions i ON i.session_id = s.id
        ${interactionFilter.sql}`

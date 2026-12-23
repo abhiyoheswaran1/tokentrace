@@ -42,6 +42,7 @@
     "scripts",
     "dist",
     "fixtures",
+    "middleware.ts",
     "next.config.mjs",
     "postcss.config.mjs",
     "tsconfig.json",

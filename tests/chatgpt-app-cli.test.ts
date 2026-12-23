@@ -41,6 +41,26 @@ describe("tokentrace chatgpt-app", () => {
     expect(parsed.mutatedLocalState).toBe(false);
   });
 
+  it("opens the appDataDir() database when only TOKENTRACE_HOME is set", async () => {
+    const home = await tempDir();
+    const childEnv: NodeJS.ProcessEnv = { ...process.env, TOKENTRACE_HOME: home };
+    delete childEnv.TOKENTRACE_DB;
+    delete childEnv.DATABASE_URL;
+
+    const result = spawnSync(process.execPath, ["bin/tokentrace.js", "chatgpt-app", "selftest", "--json"], {
+      cwd: process.cwd(),
+      encoding: "utf8",
+      timeout: 60_000,
+      env: childEnv
+    });
+
+    expect(result.status).toBe(0);
+    expect(result.stderr).toBe("");
+    const parsed = JSON.parse(result.stdout);
+    expect(parsed.ok).toBe(true);
+    await expect(fs.stat(path.join(home, "tokentrace.db"))).resolves.toBeDefined();
+  });
+
   it("lists the ChatGPT app command in top-level help", () => {
     const result = spawnSync(process.execPath, ["bin/tokentrace.js", "--help"], {
       cwd: process.cwd(),
