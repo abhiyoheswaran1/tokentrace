@@ -4,6 +4,23 @@ All notable changes to TokenTrace are documented here.
 
 ## Unreleased
 
+## [0.21.4] - 2026-12-23
+
+### Security
+
+- **Ship `middleware.ts` request guard in published packages and dashboard runtime.** Included `middleware.ts` in `package.json#files`, `copyDashboardSource()`, and package-trust inspection so local loopback `Host` and CSRF protections run on every installed `tokentrace serve` instance.
+- **Transitive dependency security fixes.** Resolved production npm audit advisories (`cross-spawn`, `es-toolkit`, `hono`, `semver`) down to 0 vulnerabilities.
+
+### Fixed
+
+- **CLI database path consistency.** Removed `{ env: process.env }` overrides on `tokentrace mcp`, `tokentrace agent`, and `tokentrace chatgpt-app` so they open `<appDataDir>/tokentrace.db` rather than `<packageRoot>/.tokentrace/tokentrace.db`.
+- **Live status empty-session counts.** Counted `COUNT(i.id)` and non-null interaction rows in `tokentrace status --json` so empty sessions do not inflate `interactions` or `unknownCostInteractions`.
+- **IPv6 serve binding, handoff guidance, and signal exit codes.** Fixed `serve --hostname ::1` / `[::1]` URL formatting, fixed `agent --handoff` refresh command (`tokentrace pricing refresh`) and confidence denominator (`summary.interactions`), and mapped `tokentrace run` signal termination to exit code `1`.
+
+### Docs
+
+- Added a static, zero-network "Using this at work?" README section and opt-out post-run CLI hint (hidden in CI, via `BASEFRAME_NO_WORK_HINT=1`, via `--no-work-hint`, and on JSON/MCP/serve/run invocations).
+
 ## [0.21.3] - 2026-11-24
 
 ### Security

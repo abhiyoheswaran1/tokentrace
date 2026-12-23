@@ -4,10 +4,12 @@ import { describe, expect, it } from "vitest";
 import packageJson from "@/package.json";
 
 describe("next release scope", () => {
-  it("documents the 0.21.3 security patch release", () => {
+  it("documents the 0.21.4 security and bug-fix release", () => {
     const changelog = fs.readFileSync(path.join(process.cwd(), "CHANGELOG.md"), "utf8");
 
-    expect(packageJson.version).toBe("0.21.3");
+    expect(packageJson.version).toBe("0.21.4");
+    expect(changelog).toContain("## [0.21.4] - 2026-12-23");
+    expect(changelog).toContain("Ship `middleware.ts` request guard in published packages and dashboard runtime");
     expect(changelog).toContain("## [0.21.3] - 2026-11-24");
     expect(changelog).toContain("Updated production dependencies to resolve 16 npm audit findings");
     expect(changelog).toContain("critical advisories in Next.js and proxy-addr");
