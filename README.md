@@ -535,6 +535,10 @@ These appear when your local Node version is older than the `engines` field of a
 - SQLite-history ingestion expects usage-shaped local tables and skips arbitrary databases that do not expose session, model, token, or cost-like fields.
 - Seed prices are editable and should be verified manually for your account, region, and provider plan.
 
+## Using this at work?
+
+If you are using TokenTrace with a team at work, see [Baseframe Labs for Teams](https://www.baseframelabs.com/team).
+
 ## License
 
 Open source by [Abhi Yoheswaran](https://www.abhiyoheswaran.com). Released under the MIT License. See `LICENSE`.
