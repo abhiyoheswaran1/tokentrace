@@ -537,7 +537,7 @@ These appear when your local Node version is older than the `engines` field of a
 
 ## Using this at work?
 
-If you are using TokenTrace with a team at work, see [Baseframe Labs for Teams](https://www.baseframelabs.com/team).
+TokenTrace is the optional local cost companion to Baseframe Verify (four verification tools plus TokenTrace). If you are using TokenTrace with a team at work, see [Baseframe Labs for Teams](https://www.baseframelabs.com/team).
 
 ## License
 
