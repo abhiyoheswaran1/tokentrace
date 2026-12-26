@@ -68,11 +68,17 @@ function monthLabel(now: Date) {
   }).format(now);
 }
 
+function normalizeWarningThreshold(value: unknown) {
+  if (typeof value !== "number" || !Number.isFinite(value)) return 0.8;
+  return Math.min(0.99, Math.max(0.1, value));
+}
+
 function metric(used: number, limit: number | null, warningThreshold = 0.8): UsageGuardrailMetric {
-  if (limit == null || limit <= 0) {
+  const safeUsed = number(used);
+  if (limit == null || !Number.isFinite(limit) || limit <= 0) {
     return {
       configured: false,
-      used,
+      used: safeUsed,
       limit: null,
       percent: 0,
       remaining: null,
@@ -80,32 +86,38 @@ function metric(used: number, limit: number | null, warningThreshold = 0.8): Usa
     };
   }
 
-  const percent = used / limit;
+  const threshold = normalizeWarningThreshold(warningThreshold);
+  const percent = safeUsed / limit;
   return {
     configured: true,
-    used,
+    used: safeUsed,
     limit,
     percent,
-    remaining: Math.max(0, limit - used),
-    status: percent >= 1 ? "exceeded" : percent >= warningThreshold ? "warning" : "ok"
+    remaining: Math.max(0, limit - safeUsed),
+    status: percent >= 1 ? "exceeded" : percent >= threshold ? "warning" : "ok"
   };
 }
 
 function scopedProgress(guardrails: UsageGuardrails, usage: GuardrailUsage): ScopedUsageGuardrailProgress[] {
   const scopedUsage = usage.scoped ?? [];
   return (guardrails.scoped ?? []).map((guardrail) => {
-    const current = scopedUsage.find(
-      (item) =>
-        item.scope === guardrail.scope &&
-        item.name.toLowerCase() === guardrail.name.toLowerCase()
-    ) ?? { scope: guardrail.scope, name: guardrail.name, cost: 0, tokens: 0 };
+    const normalizedName = guardrail.name.toLowerCase();
+    let cost = 0;
+    let tokens = 0;
+    for (const item of scopedUsage) {
+      if (item.scope === guardrail.scope && item.name.toLowerCase() === normalizedName) {
+        cost += number(item.cost);
+        tokens += number(item.tokens);
+      }
+    }
+    const warningThreshold = normalizeWarningThreshold(guardrail.warningThreshold);
     return {
       id: guardrail.id,
       scope: guardrail.scope,
       name: guardrail.name,
-      warningThreshold: guardrail.warningThreshold,
-      cost: metric(current.cost, guardrail.monthlyCostLimitUsd, guardrail.warningThreshold),
-      tokens: metric(current.tokens, guardrail.monthlyTokenLimit, guardrail.warningThreshold)
+      warningThreshold,
+      cost: metric(cost, guardrail.monthlyCostLimitUsd, warningThreshold),
+      tokens: metric(tokens, guardrail.monthlyTokenLimit, warningThreshold)
     };
   });
 }

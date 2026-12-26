@@ -23,6 +23,7 @@ type InteractionPriceRow = {
   cache_write_tokens: number;
   reasoning_tokens: number;
   estimated_tokens: number;
+  cost: number | null;
   raw_metadata: unknown;
   model_id: string | null;
   provider_id: string | null;
@@ -62,20 +63,40 @@ function parseMetadata(value: unknown): Record<string, unknown> {
   }
 }
 
+function isValidPrice(value: number | null | undefined): value is number {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0;
+}
+
 function finiteNumber(value: unknown) {
-  if (typeof value === "number" && Number.isFinite(value)) return value;
-  if (typeof value === "string" && value.trim() && Number.isFinite(Number(value))) {
-    return Number(value);
+  if (typeof value === "number" && Number.isFinite(value) && value >= 0) return value;
+  if (typeof value === "string" && value.trim()) {
+    const parsed = Number(value);
+    if (Number.isFinite(parsed) && parsed >= 0) return parsed;
   }
   return null;
 }
 
 function hasCompletePricing(model: Pick<ModelPriceRow, "input_token_price" | "output_token_price">) {
-  return model.input_token_price != null && model.output_token_price != null;
+  return isValidPrice(model.input_token_price) && isValidPrice(model.output_token_price);
 }
 
 function isManualModel(row: ModelPriceRow) {
   return parseMetadata(row.raw_metadata).managedBy === "user";
+}
+
+function isAliasManagedModel(row: ModelPriceRow) {
+  return parseMetadata(row.raw_metadata).managedBy === "tokentrace-pricing-alias";
+}
+
+function samePricing(row: ModelPriceRow, alias: ModelPriceRow) {
+  return (
+    row.input_token_price === alias.input_token_price &&
+    row.output_token_price === alias.output_token_price &&
+    row.cached_input_token_price === alias.cached_input_token_price &&
+    row.cache_write_token_price === alias.cache_write_token_price &&
+    row.currency === alias.currency &&
+    row.effective_from === alias.effective_from
+  );
 }
 
 function findPricedAlias(providerId: string, modelName: string, currentModelId?: string | null) {
@@ -118,12 +139,25 @@ export function backfillModelPricingAliases() {
 
   const transaction = sqlite.transaction(() => {
     for (const row of rows) {
-      if (hasCompletePricing(row) || isManualModel(row)) continue;
+      if (isManualModel(row)) continue;
+      const aliasManaged = isAliasManagedModel(row);
+      if (hasCompletePricing(row) && !aliasManaged) continue;
       const alias = findPricedAlias(row.provider_id, row.name, row.id);
       if (!alias) continue;
 
+      const existingMeta = parseMetadata(row.raw_metadata);
+      if (
+        aliasManaged &&
+        hasCompletePricing(row) &&
+        samePricing(row, alias) &&
+        existingMeta.pricingAliasModelId === alias.id &&
+        existingMeta.pricingAliasOf === alias.name
+      ) {
+        continue;
+      }
+
       const metadata = {
-        ...parseMetadata(row.raw_metadata),
+        ...existingMeta,
         managedBy: "tokentrace-pricing-alias",
         pricingAliasOf: alias.name,
         pricingAliasModelId: alias.id,
@@ -160,6 +194,7 @@ export function recalculateInteractionCosts(): CostRecalculationResult {
         i.cache_write_tokens,
         i.reasoning_tokens,
         i.estimated_tokens,
+        i.cost,
         i.raw_metadata,
         i.model_id,
         m.provider_id,
@@ -196,10 +231,16 @@ export function recalculateInteractionCosts(): CostRecalculationResult {
   const transaction = sqlite.transaction(() => {
     for (const interaction of interactions) {
       const existingMetadata = parseMetadata(interaction.raw_metadata);
-      const sourceCost = finiteNumber(existingMetadata.sourceCost);
+      const metadataSourceCost = finiteNumber(existingMetadata.sourceCost);
+      const isSourceHistoryCost =
+        existingMetadata.costSource === "source-history" ||
+        existingMetadata.costExplanation === "Cost was imported from the source history record.";
+      const sourceCost =
+        metadataSourceCost ?? (isSourceHistoryCost ? finiteNumber(interaction.cost) : null);
       if (sourceCost != null) {
         const metadata = {
           ...existingMetadata,
+          sourceCost,
           costStatus: "exact",
           costSource: "source-history",
           costExplanation: "Cost was imported from the source history record.",
@@ -225,8 +266,8 @@ export function recalculateInteractionCosts(): CostRecalculationResult {
         : null;
       const directHasPricing =
         directPrice != null &&
-        directPrice.inputTokenPrice != null &&
-        directPrice.outputTokenPrice != null;
+        isValidPrice(directPrice.inputTokenPrice) &&
+        isValidPrice(directPrice.outputTokenPrice);
       const aliasPrice =
         !directHasPricing && interaction.alias_priced_model_id
           ? {
@@ -257,8 +298,17 @@ export function recalculateInteractionCosts(): CostRecalculationResult {
       const resolvedViaAlias = aliasPrice != null && cost.amount != null;
 
       if (cost.status === "unknown") unknownCostInteractions += 1;
+      const cleanedMetadata = { ...existingMetadata };
+      if (!resolvedViaAlias) {
+        if (cleanedMetadata.costSource === "model-alias") {
+          delete cleanedMetadata.costSource;
+        }
+        delete cleanedMetadata.aliasedPricedModel;
+        delete cleanedMetadata.aliasRule;
+        delete cleanedMetadata.aliasConfidence;
+      }
       const metadata = {
-        ...existingMetadata,
+        ...cleanedMetadata,
         costStatus: cost.status,
         costExplanation: resolvedViaAlias
           ? `Cost resolved via model alias (${interaction.alias_rule ?? "unknown rule"}, confidence ${interaction.alias_confidence ?? 0}) to priced model ${interaction.alias_priced_model_name}.`

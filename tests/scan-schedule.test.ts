@@ -11,6 +11,16 @@ describe("scan schedule", () => {
       mode: "hourly",
       retentionRuns: 10
     });
+    expect(normalizeScanSchedule({ mode: "hourly", retentionRuns: 0.4 }).retentionRuns).toBe(1);
+    expect(normalizeScanSchedule({ mode: "hourly", retentionRuns: "0.4" }).retentionRuns).toBe(1);
+    expect(
+      normalizeScanSchedule({ mode: "hourly", lastScheduledScanAt: "not-a-date" })
+        .lastScheduledScanAt
+    ).toBeNull();
+    expect(
+      normalizeScanSchedule({ mode: "hourly", lastScheduledScanAt: "2026-05-19T12:00:00.000Z" })
+        .lastScheduledScanAt
+    ).toBe("2026-05-19T12:00:00.000Z");
   });
 
   it("detects due scans for on-open, hourly, and daily modes", () => {
@@ -18,6 +28,10 @@ describe("scan schedule", () => {
 
     expect(isScanDue({ mode: "manual", retentionRuns: 30 }, null, now)).toBe(false);
     expect(isScanDue({ mode: "on-open", retentionRuns: 30 }, null, now)).toBe(true);
+    expect(isScanDue({ mode: "hourly", retentionRuns: 30 }, new Date("invalid"), now)).toBe(true);
+    expect(
+      isScanDue({ mode: "hourly", retentionRuns: 30 }, new Date("2026-05-19T10:00:00.000Z"), new Date("invalid"))
+    ).toBe(false);
     expect(
       isScanDue(
         { mode: "hourly", retentionRuns: 30 },

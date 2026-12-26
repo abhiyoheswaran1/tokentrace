@@ -61,4 +61,45 @@ describe("session comparison", () => {
 
     expect(comparisons).toEqual([]);
   });
+
+  it("ranks high-multiple cost outliers ahead of lower-multiple token outliers of the same severity", () => {
+    const comparisons = buildSessionComparisons([
+      session({ id: "cost-peer-1", project: "CostProj", totalTokens: 1_000, cost: 1 }),
+      session({ id: "cost-peer-2", project: "CostProj", totalTokens: 1_000, cost: 1 }),
+      session({ id: "cost-outlier", project: "CostProj", totalTokens: 1_500, cost: 15 }),
+      session({ id: "token-peer-1", project: "TokenProj", totalTokens: 1_000, cost: 1 }),
+      session({ id: "token-peer-2", project: "TokenProj", totalTokens: 1_000, cost: 1 }),
+      session({ id: "token-outlier", project: "TokenProj", totalTokens: 5_500, cost: 1 })
+    ]);
+
+    expect(comparisons.map((row) => row.sessionId)).toEqual(["cost-outlier", "token-outlier"]);
+    expect(comparisons[0]).toMatchObject({ flag: "cost outlier", severity: "high", costMultiple: 15 });
+    expect(comparisons[1]).toMatchObject({ flag: "token outlier", severity: "high", tokenMultiple: 5.5 });
+  });
+
+  it("normalizes non-finite totalTokens and cost values without yielding NaN multiples", () => {
+    const comparisons = buildSessionComparisons([
+      session({ id: "peer-1", totalTokens: 1_000, cost: 1 }),
+      session({ id: "peer-2", totalTokens: 1_000, cost: 1 }),
+      session({ id: "peer-3", totalTokens: 1_000, cost: 1 }),
+      session({ id: "peer-4", totalTokens: 1_000, cost: 1 }),
+      session({ id: "nan-tokens", totalTokens: Number.NaN, cost: 10 }),
+      session({ id: "nan-cost", totalTokens: 8_000, cost: Number.NaN }),
+      session({ id: "inf-cost", totalTokens: 6_000, cost: Number.POSITIVE_INFINITY })
+    ]);
+
+    expect(comparisons.length).toBe(3);
+    for (const row of comparisons) {
+      expect(Number.isFinite(row.totalTokens)).toBe(true);
+      expect(Number.isFinite(row.tokenMultiple)).toBe(true);
+      if (row.cost !== null) expect(Number.isFinite(row.cost)).toBe(true);
+      if (row.costMultiple !== null) expect(Number.isFinite(row.costMultiple)).toBe(true);
+    }
+    expect(comparisons[0]?.sessionId).toBe("nan-tokens");
+    expect(comparisons[0]?.tokenMultiple).toBe(0);
+    expect(comparisons[0]?.costMultiple).toBe(10);
+    const nanCostRow = comparisons.find((row) => row.sessionId === "nan-cost");
+    expect(nanCostRow?.cost).toBeNull();
+    expect(nanCostRow?.costMultiple).toBeNull();
+  });
 });

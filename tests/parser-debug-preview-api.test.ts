@@ -108,4 +108,21 @@ describe("POST /api/parser-debug/preview", () => {
     const body = await response.json();
     expect(body.error).toMatch(/absolute/i);
   });
+
+  it("returns 400 for non-object or malformed JSON bodies", async () => {
+    const { POST } = await loadPreviewRoute();
+
+    for (const raw of ["null", '"string"', "[]", "{bad"]) {
+      const response = await POST(
+        new Request("http://localhost/api/parser-debug/preview", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: raw
+        })
+      );
+      expect(response.status, raw).toBe(400);
+      const body = await response.json();
+      expect(body.error).toMatch(/request body/i);
+    }
+  });
 });

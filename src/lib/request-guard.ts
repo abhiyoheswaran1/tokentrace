@@ -61,10 +61,16 @@ function isLoopbackAuthority(value: string | null | undefined): boolean {
   return LOOPBACK_HOSTNAMES.has(hostnameOf(value));
 }
 
-function originIsLoopback(origin: string | null | undefined): boolean {
-  if (!origin) return false;
+function originMatchesHost(
+  origin: string | null | undefined,
+  host: string | null | undefined
+): boolean {
+  if (!origin || !host) return false;
   try {
-    return LOOPBACK_HOSTNAMES.has(new URL(origin).hostname.toLowerCase());
+    const originUrl = new URL(origin);
+    if (originUrl.protocol !== "http:") return false;
+    const hostUrl = new URL(`http://${host.trim()}`);
+    return originUrl.host.toLowerCase() === hostUrl.host.toLowerCase();
   } catch {
     return false;
   }
@@ -107,7 +113,7 @@ export function evaluateRequestGuard(
   }
 
   // No Sec-Fetch-Site (older browser or non-browser client): fall back to Origin.
-  if (input.origin && !originIsLoopback(input.origin)) {
+  if (input.origin && !originMatchesHost(input.origin, input.host)) {
     return {
       ok: false,
       status: 403,

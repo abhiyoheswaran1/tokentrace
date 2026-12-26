@@ -72,4 +72,54 @@ describe("resolveReadablePath", () => {
     }
     await expect(resolveReadablePath(link)).rejects.toMatchObject({ code: "forbidden" });
   });
+
+  it("rejects a path containing null bytes as invalid without echoing it", async () => {
+    const dir = await tempDir();
+    const badPath = path.join(dir, "bad\0usage.jsonl");
+    await expect(resolveReadablePath(badPath)).rejects.toMatchObject({
+      code: "invalid",
+      message: "File path must not contain null bytes."
+    });
+  });
+
+  it("reports forbidden for a path inside an unreadable directory", async () => {
+    if (process.platform === "win32" || process.getuid?.() === 0) {
+      return;
+    }
+    const dir = await tempDir();
+    const locked = path.join(dir, "locked");
+    const file = path.join(locked, "usage.jsonl");
+    await fs.mkdir(locked);
+    await fs.writeFile(file, "{}\n");
+    await fs.chmod(locked, 0o000);
+    try {
+      await expect(resolveReadablePath(file)).rejects.toMatchObject({
+        code: "forbidden"
+      });
+    } finally {
+      await fs.chmod(locked, 0o755);
+    }
+  });
+
+  it("allows files and directories starting with '..' inside a root while rejecting traversal", async () => {
+    const dir = await tempDir();
+    const dotDotFile = path.join(dir, "..usage.jsonl");
+    const dotDotDir = path.join(dir, "..logs");
+    const nestedFile = path.join(dotDotDir, "usage.json");
+    await fs.writeFile(dotDotFile, "{}\n");
+    await fs.mkdir(dotDotDir);
+    await fs.writeFile(nestedFile, "{}");
+
+    expect(await resolveReadablePath(dotDotFile, { extraRoots: [dir] })).toBe(
+      await fs.realpath(dotDotFile)
+    );
+    expect(await resolveReadablePath(nestedFile, { extraRoots: [dir] })).toBe(
+      await fs.realpath(nestedFile)
+    );
+    await expect(resolveReadablePath(path.join(dir, "..", "outside.jsonl"))).rejects.toMatchObject(
+      {
+        code: expect.stringMatching(/^(forbidden|not_found)$/)
+      }
+    );
+  });
 });

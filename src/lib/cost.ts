@@ -23,16 +23,25 @@ export type CostResult = {
   explanation: string;
 };
 
+function isValidPrice(value: number | null | undefined): value is number {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0;
+}
+
+function sanitizeTokens(tokens: number): number {
+  return typeof tokens === "number" && Number.isFinite(tokens) && tokens > 0 ? tokens : 0;
+}
+
 function pricePart(tokens: number, pricePerMillion: number | null | undefined) {
-  if (!tokens || pricePerMillion == null) return 0;
-  return (tokens * pricePerMillion) / 1_000_000;
+  const safeTokens = sanitizeTokens(tokens);
+  if (!safeTokens || !isValidPrice(pricePerMillion)) return 0;
+  return (safeTokens * pricePerMillion) / 1_000_000;
 }
 
 export function calculateInteractionCost(
   usage: TokenUsageForCost,
   price: PriceConfig | null | undefined
 ): CostResult {
-  if (!price || price.inputTokenPrice == null || price.outputTokenPrice == null) {
+  if (!price || !isValidPrice(price.inputTokenPrice) || !isValidPrice(price.outputTokenPrice)) {
     return {
       amount: null,
       currency: price?.currency ?? "USD",
@@ -42,16 +51,20 @@ export function calculateInteractionCost(
     };
   }
 
+  const cachedInputPrice = isValidPrice(price.cachedInputTokenPrice)
+    ? price.cachedInputTokenPrice
+    : price.inputTokenPrice;
+  const cacheWritePrice = isValidPrice(price.cacheWriteTokenPrice)
+    ? price.cacheWriteTokenPrice
+    : price.inputTokenPrice;
+
   const input = pricePart(usage.inputTokens, price.inputTokenPrice);
-  const output = pricePart(usage.outputTokens + usage.reasoningTokens, price.outputTokenPrice);
-  const cacheRead = pricePart(
-    usage.cacheReadTokens,
-    price.cachedInputTokenPrice ?? price.inputTokenPrice
+  const output = pricePart(
+    sanitizeTokens(usage.outputTokens) + sanitizeTokens(usage.reasoningTokens),
+    price.outputTokenPrice
   );
-  const cacheWrite = pricePart(
-    usage.cacheWriteTokens,
-    price.cacheWriteTokenPrice ?? price.inputTokenPrice
-  );
+  const cacheRead = pricePart(usage.cacheReadTokens, cachedInputPrice);
+  const cacheWrite = pricePart(usage.cacheWriteTokens, cacheWritePrice);
   const amount = input + output + cacheRead + cacheWrite;
 
   return {

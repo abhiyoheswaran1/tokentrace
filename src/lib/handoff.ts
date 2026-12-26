@@ -127,5 +127,7 @@ function safeRead<T>(fn: () => T): T | null {
 function toIso(value: number | string | null | undefined): string | null {
   if (value == null) return null;
   if (typeof value === "string") return value;
-  return new Date(value).toISOString();
+  if (!Number.isFinite(value)) return null;
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? null : date.toISOString();
 }

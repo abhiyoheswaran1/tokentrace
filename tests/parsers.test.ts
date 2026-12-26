@@ -6,7 +6,7 @@ import { claudeCodeAdapter } from "@/src/ingestion/adapters/claude-code";
 import { codexCliAdapter } from "@/src/ingestion/adapters/codex-cli";
 import { genericJsonlAdapter } from "@/src/ingestion/adapters/generic-jsonl";
 import { genericLogAdapter } from "@/src/ingestion/adapters/generic-log";
-import { parseTimestamp } from "@/src/ingestion/adapters/helpers";
+import { fileLooksLikeJsonl, parseTimestamp } from "@/src/ingestion/adapters/helpers";
 import { modelNameCandidates } from "@/src/lib/model-aliases";
 import { inferProviderFromModel } from "@/src/lib/provider-inference";
 
@@ -567,16 +567,83 @@ describe("parser helpers", () => {
     expect(parseTimestamp("1710000000")?.getTime()).toBe(1_710_000_000_000);
     expect(parseTimestamp("1710000000000")?.getTime()).toBe(1_710_000_000_000);
   });
+
+  it("detects JSONL objects despite a malformed line and rejects primitives or multi-line JSON", () => {
+    expect(fileLooksLikeJsonl('{"a":1}\n{bad\n{"b":2}\n')).toBe(true);
+    expect(fileLooksLikeJsonl("42\n100\ntrue\n")).toBe(false);
+    expect(fileLooksLikeJsonl('[\n  {"a": 1}\n]\n')).toBe(false);
+    expect(fileLooksLikeJsonl('{\n  "a": 1,\n  "b": 2\n}\n')).toBe(false);
+  });
+
+  it("preserves valid records and warns when a .log JSONL file has a malformed second line", async () => {
+    const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "tokentrace-log-jsonl-malformed-"));
+    try {
+      const filePath = path.join(tempDir, "session.log");
+      await fs.writeFile(
+        filePath,
+        [
+          JSON.stringify({
+            type: "assistant",
+            model: "claude-sonnet-4-5-20250929",
+            usage: { input_tokens: 10, output_tokens: 20 }
+          }),
+          "{not-valid-json",
+          JSON.stringify({
+            type: "user",
+            role: "user",
+            content: "follow up"
+          })
+        ].join("\n") + "\n"
+      );
+      const stat = await fs.stat(filePath);
+      const file = {
+        path: filePath,
+        modifiedTime: stat.mtime,
+        sizeBytes: stat.size
+      };
+
+      const claudeParsed = await claudeCodeAdapter.parse(file, { storeRawMessageContent: false });
+      expect(claudeParsed.warnings).toContain("Line 2 is not a JSON object.");
+      expect(claudeParsed.sessions[0]?.interactions).toHaveLength(2);
+
+      const codexParsed = await codexCliAdapter.parse(file, { storeRawMessageContent: false });
+      expect(codexParsed.warnings).toContain("Line 2 is not a Codex CLI object.");
+      expect(codexParsed.sessions[0]?.interactions).toHaveLength(2);
+
+      const genericDetection = await genericJsonlAdapter.detect(file);
+      expect(genericDetection.detected).toBe(true);
+      const genericParsed = await genericJsonlAdapter.parse(file, { storeRawMessageContent: false });
+      expect(genericParsed.warnings).toContain("Line 2 is not a JSON object.");
+      expect(genericParsed.sessions[0]?.interactions).toHaveLength(2);
+    } finally {
+      await fs.rm(tempDir, { recursive: true, force: true });
+    }
+  });
 });
 
 describe("model aliases", () => {
   it("maps dated Claude model names to pricing candidates", () => {
     expect(modelNameCandidates("claude-haiku-4-5-20251001")).toContain("claude-haiku-4-5");
     expect(modelNameCandidates("claude-3-5-haiku-20241022")).toContain("claude-haiku-3-5");
+    expect(modelNameCandidates("anthropic/claude-3-5-haiku-20241022")).toEqual(
+      expect.arrayContaining(["claude-3-5-haiku-20241022", "claude-haiku-3-5", "claude-haiku-3.5"])
+    );
+    expect(modelNameCandidates("openrouter/anthropic/claude-3-7-sonnet-20250219")).toEqual(
+      expect.arrayContaining([
+        "anthropic/claude-3-7-sonnet-20250219",
+        "claude-3-7-sonnet-20250219",
+        "claude-sonnet-3-7",
+        "claude-sonnet-3.7"
+      ])
+    );
+    expect(modelNameCandidates("claude-3-7-sonnet")).toEqual(
+      expect.arrayContaining(["claude-sonnet-3-7", "claude-sonnet-3.7"])
+    );
   });
 
   it("maps OpenAI snapshot and provider-prefixed model names to pricing candidates", () => {
     expect(modelNameCandidates("openai/gpt-4.1-2025-04-14")).toContain("gpt-4.1");
+    expect(modelNameCandidates("openrouter/openai/gpt-4.1-2025-04-14")).toContain("gpt-4.1");
     expect(modelNameCandidates("gpt-5.1-codex-20260110")).toContain("gpt-5.1-codex");
   });
 });
@@ -584,7 +651,12 @@ describe("model aliases", () => {
 describe("provider inference", () => {
   it("maps common model names to providers", () => {
     expect(inferProviderFromModel("o3")?.id).toBe("openai");
+    expect(inferProviderFromModel("openai/gpt-4.1-2025-04-14")?.id).toBe("openai");
+    expect(inferProviderFromModel("openrouter/openai/gpt-4.1-2025-04-14")?.id).toBe("openai");
     expect(inferProviderFromModel("gemini-2.5-pro")?.id).toBe("google");
+    expect(inferProviderFromModel("google/gemini-2.5-pro")?.id).toBe("google");
+    expect(inferProviderFromModel("vertex_ai/google/gemini-2.5-pro")?.id).toBe("google");
+    expect(inferProviderFromModel("bedrock/anthropic/claude-3-5-haiku-20241022")?.id).toBe("anthropic");
     expect(inferProviderFromModel("grok-4.3")?.id).toBe("xai");
     expect(inferProviderFromModel("deepseek-chat")?.id).toBe("deepseek");
     expect(inferProviderFromModel("mistral-large-3")?.id).toBe("mistral");

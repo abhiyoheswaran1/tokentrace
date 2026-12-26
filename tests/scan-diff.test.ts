@@ -189,4 +189,55 @@ describe("scan history diff", () => {
     });
     expect(diff.explanation).toBe("The latest scan marked files as imported, but they produced no usage records.");
   });
+
+  it("ignores incomplete scan runs when selecting latest and previous scans", async () => {
+    const { buildScanDiff, sqlite } = await loadScanDiff();
+
+    sqlite.prepare(
+      `INSERT INTO scan_runs (id, started_at, completed_at, files_scanned, records_imported, warnings, errors)
+       VALUES
+        ('scan-prev', 1, 2, 1, 1, '[]', '[]'),
+        ('scan-done', 3, 4, 2, 2, '[]', '[]'),
+        ('scan-in-flight', 5, NULL, 0, 0, '[]', '[]')`
+    ).run();
+    sqlite.prepare(
+      `INSERT INTO scan_files
+        (id, scan_run_id, path, size_bytes, parser, status, records_imported, warnings, errors, raw_metadata)
+       VALUES
+        ('prev-1', 'scan-prev', '/tmp/a.jsonl', 100, 'claude-code', 'imported', 1, '[]', '[]', '{}'),
+        ('done-1', 'scan-done', '/tmp/a.jsonl', 100, 'claude-code', 'imported', 1, '[]', '[]', '{}'),
+        ('done-2', 'scan-done', '/tmp/b.jsonl', 100, 'claude-code', 'imported', 1, '[]', '[]', '{}')`
+    ).run();
+
+    expect(buildScanDiff()).toMatchObject({
+      latestScanId: "scan-done",
+      previousScanId: "scan-prev",
+      latestCompletedAt: 4,
+      previousCompletedAt: 2,
+      current: {
+        filesScanned: 2,
+        recordsImported: 2
+      },
+      explanation: null
+    });
+
+    expect(
+      buildScanDiff({
+        scanRuns: [
+          { id: "scan-prev", startedAt: 1, completedAt: 2, filesScanned: 1, recordsImported: 1, warnings: [], errors: [] },
+          { id: "scan-done", startedAt: 3, completedAt: 4, filesScanned: 2, recordsImported: 2, warnings: [], errors: [] },
+          { id: "scan-in-flight", startedAt: 5, completedAt: null, filesScanned: 0, recordsImported: 0, warnings: [], errors: [] }
+        ],
+        scanFiles: []
+      })
+    ).toMatchObject({
+      latestScanId: "scan-done",
+      previousScanId: "scan-prev",
+      current: {
+        filesScanned: 2,
+        recordsImported: 2
+      },
+      explanation: null
+    });
+  });
 });

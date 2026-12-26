@@ -106,4 +106,30 @@ describe("/api/parser-overrides", () => {
     expect(response.status).toBe(400);
     expect((await response.json()).error).toMatch(/path/i);
   });
+
+  it("returns 400 for non-object or malformed JSON bodies on POST and DELETE", async () => {
+    const { POST, DELETE } = await loadRoute();
+
+    for (const raw of ["null", '"string"', "[]", "{bad"]) {
+      const postResponse = await POST(
+        new Request("http://localhost/api/parser-overrides", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: raw
+        })
+      );
+      expect(postResponse.status, `POST ${raw}`).toBe(400);
+      expect((await postResponse.json()).error).toMatch(/request body/i);
+
+      const deleteResponse = await DELETE(
+        new Request("http://localhost/api/parser-overrides", {
+          method: "DELETE",
+          headers: { "content-type": "application/json" },
+          body: raw
+        })
+      );
+      expect(deleteResponse.status, `DELETE ${raw}`).toBe(400);
+      expect((await deleteResponse.json()).error).toMatch(/request body/i);
+    }
+  });
 });

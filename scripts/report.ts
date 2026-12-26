@@ -2,6 +2,25 @@ import { markdownReportUsage, parseMarkdownReportArgs, type MarkdownReportCliOpt
 
 const args = process.argv.slice(2);
 
+const REPORT_VALUE_FLAGS = new Set(["--saved", "--format", "--type", "--since"]);
+
+function hasHelpFlag(argv: readonly string[]): boolean {
+  for (let index = 0; index < argv.length; index += 1) {
+    const arg = argv[index];
+    if (arg === "--") return false;
+    if (arg === "--help" || arg === "-h") return true;
+    if (arg !== undefined && REPORT_VALUE_FLAGS.has(arg)) {
+      index += 1;
+    }
+  }
+  return false;
+}
+
+if (hasHelpFlag(args)) {
+  console.log(markdownReportUsage());
+  process.exit(0);
+}
+
 if (args.includes("--list-saved")) {
   const { listSavedReports } = await import("@/src/lib/saved-reports-store");
   const reports = listSavedReports();

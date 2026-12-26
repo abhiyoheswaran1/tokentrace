@@ -124,4 +124,20 @@ describe("agent handoff envelope", () => {
     const highEnvelope = buildHandoffEnvelope();
     expect(highEnvelope.confidence.overall).toBe("high");
   });
+
+  it("returns null instead of throwing for out-of-range scan_runs timestamps", async () => {
+    const { buildHandoffEnvelope, sqlite } = await load();
+    sqlite
+      .prepare(
+        `INSERT INTO scan_runs (id, started_at, completed_at, files_scanned, records_imported)
+         VALUES ('scan-bad-ts', 1e18, -1e18, 2, 5)`
+      )
+      .run();
+
+    const envelope = buildHandoffEnvelope();
+    expect(envelope.scan.lastStartedAt).toBeNull();
+    expect(envelope.scan.lastCompletedAt).toBeNull();
+    expect(envelope.scan.filesScanned).toBe(2);
+    expect(envelope.scan.recordsImported).toBe(5);
+  });
 });

@@ -9,8 +9,38 @@ import { initializeDatabase, runNodeScript } from "./runtime.js";
 import { serve } from "./serve.js";
 import type { CliContext } from "./context.js";
 
+const VALUE_FLAGS = new Set([
+  "--metric",
+  "--group-by",
+  "--sort",
+  "--top",
+  "--range",
+  "--from",
+  "--to",
+  "--model",
+  "--project",
+  "--tool",
+  "--since",
+  "--type",
+  "--saved",
+  "--format",
+  "--source-file",
+  "--transcript-path",
+  "--interval",
+  "--parser",
+  "--note"
+]);
+
 function isHelpRequest(args: readonly string[]): boolean {
-  return args.includes("--help") || args.includes("-h");
+  for (let index = 0; index < args.length; index += 1) {
+    const arg = args[index];
+    if (arg === "--") return false;
+    if (arg === "--help" || arg === "-h") return true;
+    if (arg !== undefined && VALUE_FLAGS.has(arg)) {
+      index += 1;
+    }
+  }
+  return false;
 }
 
 async function printScriptHelp(
@@ -127,12 +157,16 @@ async function status(context: CliContext, args: readonly string[]): Promise<voi
 }
 
 async function statusLine(context: CliContext, args: readonly string[]): Promise<void> {
+  if (args[0] === "--help" || args[0] === "-h") {
+    await runNodeScript(context, "status", ["--help"], { env: process.env });
+    return;
+  }
   if (args[0] === "claude") {
     await runNodeScript(context, "status", ["statusline", "claude", ...args.slice(1)], { env: process.env });
     return;
   }
   if (args[0] === "setup" && args[1] === "claude") {
-    await runNodeScript(context, "status", ["setup", "claude"], { env: process.env });
+    await runNodeScript(context, "status", ["setup", "claude", ...args.slice(2)], { env: process.env });
     return;
   }
 
@@ -147,14 +181,52 @@ async function watch(context: CliContext, args: readonly string[]): Promise<void
   await runNodeScript(context, "status", ["watch", ...args]);
 }
 
+function resetUsage(): string {
+  return `Usage: tokentrace reset [--yes]
+
+Options:
+  --yes        Skip confirmation prompt
+  -h, --help   Print reset help`;
+}
+
 async function reset(context: CliContext, args: readonly string[]): Promise<void> {
+  let help = false;
+  let yes = false;
+
+  for (const arg of args) {
+    if (arg === "--help" || arg === "-h") {
+      help = true;
+      continue;
+    }
+    if (arg === "--yes") {
+      yes = true;
+      continue;
+    }
+    if (arg.startsWith("-")) {
+      console.error(`Unknown option: ${arg}`);
+    } else {
+      console.error(`Unknown argument: ${arg}`);
+    }
+    console.error(resetUsage());
+    process.exit(1);
+  }
+
+  if (help) {
+    console.log(resetUsage());
+    return;
+  }
+
   await initializeDatabase(context, { quiet: true });
-  if (!args.includes("--yes")) {
+  if (!yes) {
     const rl = createInterface({ input, output });
-    const answer = await rl.question(
-      "Reset TokenTrace imported data and scan history? Settings and pricing will be kept. Continue? [y/N] "
-    );
-    rl.close();
+    let answer: string;
+    try {
+      answer = await rl.question(
+        "Reset TokenTrace imported data and scan history? Settings and pricing will be kept. Continue? [y/N] "
+      );
+    } finally {
+      rl.close();
+    }
     if (!/^y(es)?$/i.test(answer.trim())) {
       console.log("Reset cancelled.");
       return;

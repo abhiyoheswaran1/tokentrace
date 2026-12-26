@@ -153,4 +153,31 @@ describe("hashFileWithCache", () => {
     expect(result.hash).toBeTruthy();
     expect(typeof result.hash).toBe("string");
   });
+
+  it("streams multi-chunk files in hashFile without invoking fs.readFile", async () => {
+    tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "tokentrace-hash-stream-"));
+    process.env.TOKENTRACE_DB = path.join(tempDir, "test.db");
+    const filePath = path.join(tempDir, "large.jsonl");
+    const content = Buffer.alloc(160 * 1024, "a");
+    content.write("tokentrace-tail", content.length - 15);
+    await fs.writeFile(filePath, content);
+    const stat = await fs.stat(filePath);
+
+    const { hashContent } = await import("@/src/lib/ids");
+    const { hashFile } = await import("@/src/ingestion/scan-adapters");
+    const readFileSpy = vi.spyOn(fs, "readFile");
+
+    try {
+      const result = await hashFile({
+        path: filePath,
+        modifiedTime: stat.mtime,
+        sizeBytes: stat.size
+      });
+
+      expect(result.hash).toBe(hashContent(content));
+      expect(readFileSpy).not.toHaveBeenCalled();
+    } finally {
+      readFileSpy.mockRestore();
+    }
+  });
 });

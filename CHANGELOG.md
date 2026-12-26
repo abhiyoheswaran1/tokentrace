@@ -4,6 +4,22 @@ All notable changes to TokenTrace are documented here.
 
 ## Unreleased
 
+## [0.21.5] - 2026-12-26
+
+Maintenance-mode security, correctness, and reliability release (Passes 83–100; 18 commits, `177/177` test files, `783/783` tests, zero new features):
+
+### Security
+
+- **SSR DNS-rebinding & request guards:** Expanded `middleware.ts` matcher to guard SSR page routes alongside `/api/*`, added 1 MiB body-size cap to `readJsonObjectText`, switched 3 API routes to `readJsonObject`, and tightened `Origin` fallback to exact `http:` host:port match.
+- **Settings, path & CSV/Markdown safety:** Validated `customFolders` (rejecting relative, NUL-byte, and filesystem-root paths), rejected NUL bytes and fixed `..`-prefixed filenames in `path-access.ts`, neutralized CSV formula injection (`=`, `+`, `-`, `@`), escaped inline Markdown/HTML in `markdown-report.ts`, and stripped all 6 `EXCLUDED_FIELDS` (`rawText`, `rawTextPreview`, `content`, `prompt`, `completion`, `message`) in `evidence-pack.ts`.
+- **MCP server hardening:** Validated JSON-RPC request/argument shapes, blocked `--` option injection on `get_report`, enforced symlink-aware root containment on `run_scan`, sanitized subprocess errors, resolved package root via `import.meta.url`, and set `BASEFRAME_NO_WORK_HINT=1`.
+
+### Fixed
+
+- **CLI & runtime:** Forwarded trailing args on `statusline setup claude`, handled `statusline --help`, rejected unknown flags on `reset` before DB init, fixed `isHelpRequest` parsing, suppressed work hint on default Markdown `report`, included `preflight` in `build-cli-runtime.mjs`, and guarded malformed stdin JSON in `claude-statusline`.
+- **SQLite, ingestion & cost:** Wrapped `applyMigrations`, `seedDatabase`, and `resetDatabase` in transactions; moved `busy_timeout` before WAL; cleared legacy `unknown_cost_reviews` fields; closed DB handle on init failure; caught corrupt `settings.value` JSON; streamed SHA-256 hashing and `structured-usage-log.ts`; used UUID in `scanRunId`; sanitized `NaN`/negative tokens & costs; preserved imported `sourceCost`; improved provider/alias inference; kept `AbortController` timeout + 2 MiB cap active during pricing refresh body read.
+- **Analytics, scheduling & reports:** Guarded non-finite `trendBounds`/DST midnight transitions, capped `minWindow` in `anomaly-detection`, clamped `usage-guardrails`, serialized scheduled/manual scans with promise mutex, filtered incomplete `scan_runs` in `buildScanDiff`, guarded `toIso`/null timestamps/`review-queue` sort, and guarded `buildDataConfidenceScore` / `supply-chain-health`.
+
 ## [0.21.4] - 2026-12-23
 
 ### Security

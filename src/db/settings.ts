@@ -1,7 +1,8 @@
-import { eq } from "drizzle-orm";
+import os from "node:os";
+import path from "node:path";
 import { normalizeImportProfiles, type ImportProfile } from "@/src/lib/import-profiles";
 import { normalizeScanSchedule, type ScanSchedule } from "@/src/lib/scan-schedule";
-import { db } from "./client";
+import { db, sqlite } from "./client";
 import { settings } from "./schema";
 
 export type AppSettings = {
@@ -27,17 +28,50 @@ export type ScopedUsageGuardrail = {
   warningThreshold: number;
 };
 
-const defaultSettings: AppSettings = {
-  customFolders: [],
-  storeRawMessageContent: false,
-  usageGuardrails: {
+function defaultUsageGuardrails(): UsageGuardrails {
+  return {
     monthlyCostLimitUsd: null,
     monthlyTokenLimit: null,
     scoped: []
-  },
-  importProfiles: normalizeImportProfiles(null),
-  scanSchedule: normalizeScanSchedule(null)
-};
+  };
+}
+
+function defaultAppSettings(): AppSettings {
+  return {
+    customFolders: [],
+    storeRawMessageContent: false,
+    usageGuardrails: defaultUsageGuardrails(),
+    importProfiles: normalizeImportProfiles(null),
+    scanSchedule: normalizeScanSchedule(null)
+  };
+}
+
+function normalizeCustomFolders(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  const home = os.homedir();
+  const seen = new Set<string>();
+  const normalized: string[] = [];
+
+  for (const item of value) {
+    if (typeof item !== "string") continue;
+    const trimmed = item.trim();
+    if (!trimmed || trimmed.includes("\0")) continue;
+    const expanded =
+      trimmed === "~"
+        ? home
+        : trimmed.startsWith("~/")
+          ? path.join(home, trimmed.slice(2))
+          : trimmed;
+    if (!path.isAbsolute(expanded)) continue;
+    const resolved = path.resolve(expanded);
+    if (path.parse(resolved).root === resolved) continue;
+    if (seen.has(resolved)) continue;
+    seen.add(resolved);
+    normalized.push(resolved);
+  }
+
+  return normalized;
+}
 
 function positiveLimit(value: unknown) {
   if (typeof value === "number" && Number.isFinite(value) && value > 0) return value;
@@ -49,7 +83,7 @@ function positiveLimit(value: unknown) {
 }
 
 export function normalizeUsageGuardrails(value: unknown): UsageGuardrails {
-  if (!value || typeof value !== "object") return defaultSettings.usageGuardrails;
+  if (!value || typeof value !== "object") return defaultUsageGuardrails();
   const candidate = value as Partial<UsageGuardrails>;
   return {
     monthlyCostLimitUsd: positiveLimit(candidate.monthlyCostLimitUsd),
@@ -95,15 +129,10 @@ function normalizeScopedUsageGuardrails(value: unknown): ScopedUsageGuardrail[] 
 }
 
 function normalizeSettings(value: unknown): AppSettings {
-  if (!value || typeof value !== "object") return defaultSettings;
+  if (!value || typeof value !== "object") return defaultAppSettings();
   const candidate = value as Partial<AppSettings>;
   return {
-    customFolders: Array.isArray(candidate.customFolders)
-      ? candidate.customFolders
-          .filter((item): item is string => typeof item === "string")
-          .map((item) => item.trim())
-          .filter(Boolean)
-      : [],
+    customFolders: normalizeCustomFolders(candidate.customFolders),
     storeRawMessageContent: candidate.storeRawMessageContent === true,
     usageGuardrails: normalizeUsageGuardrails(candidate.usageGuardrails),
     importProfiles: normalizeImportProfiles(candidate.importProfiles),
@@ -112,24 +141,33 @@ function normalizeSettings(value: unknown): AppSettings {
 }
 
 export function getAppSettings(): AppSettings {
-  const row = db.select().from(settings).where(eq(settings.key, "app")).get();
-  return normalizeSettings(row?.value);
+  const row = sqlite.prepare("SELECT value FROM settings WHERE key = ?").get("app") as
+    | { value: unknown }
+    | undefined;
+  if (!row || typeof row.value !== "string") return defaultAppSettings();
+  try {
+    return normalizeSettings(JSON.parse(row.value));
+  } catch (error) {
+    if (error instanceof SyntaxError) return defaultAppSettings();
+    throw error;
+  }
 }
 
 export function saveAppSettings(nextSettings: AppSettings) {
+  const normalized = normalizeSettings(nextSettings);
   db.insert(settings)
     .values({
       key: "app",
-      value: nextSettings,
+      value: normalized,
       updatedAt: new Date()
     })
     .onConflictDoUpdate({
       target: settings.key,
       set: {
-        value: nextSettings,
+        value: normalized,
         updatedAt: new Date()
       }
     })
     .run();
-  return nextSettings;
+  return normalized;
 }

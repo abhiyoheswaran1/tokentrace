@@ -118,6 +118,11 @@ export function shouldEmitWorkHint({
     return false;
   }
 
+  // `tokentrace report` defaults to Markdown output unless `--list-saved` is used.
+  if (command === "report" && !args.includes("--list-saved")) {
+    return false;
+  }
+
   for (const arg of args) {
     if (SUPPRESSED_FLAGS.has(arg) || arg.startsWith("--format=")) {
       return false;

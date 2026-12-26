@@ -164,7 +164,8 @@ export function buildReviewQueue(input: ReviewQueueInput): ReviewQueueItem[] {
     items.push(sessionItem(topSession, input.summary));
   }
 
-  const topProject = input.projects[0] ? projectItem(input.projects[0], input.summary) : null;
+  const highestProject = [...input.projects].sort((a, b) => b.totalTokens - a.totalTokens)[0];
+  const topProject = highestProject ? projectItem(highestProject, input.summary) : null;
   if (topProject) items.push(topProject);
 
   const modelReview = input.models.map(modelItem).find(Boolean);

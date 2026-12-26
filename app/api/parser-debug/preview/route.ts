@@ -3,22 +3,17 @@ import { NextResponse } from "next/server";
 import { getAppSettings } from "@/src/db/settings";
 import { adapters } from "@/src/ingestion/adapters";
 import type { FileCandidate, NormalizedInteraction } from "@/src/ingestion/types";
+import { readJsonObject } from "@/src/lib/api-json";
 import { PathAccessError, pathAccessStatus, resolveReadablePath } from "@/src/lib/path-access";
 
 export const dynamic = "force-dynamic";
 
-type PreviewBody = {
-  path?: unknown;
-  parserId?: unknown;
-};
-
 export async function POST(request: Request) {
-  let body: PreviewBody;
-  try {
-    body = (await request.json()) as PreviewBody;
-  } catch {
-    return NextResponse.json({ error: "Request body must be JSON." }, { status: 400 });
+  const parsed = await readJsonObject(request);
+  if (!parsed.ok) {
+    return NextResponse.json({ error: parsed.error }, { status: 400 });
   }
+  const body = parsed.body;
 
   const requestedPath = typeof body.path === "string" ? body.path.trim() : "";
   const parserId = typeof body.parserId === "string" ? body.parserId.trim() : "";

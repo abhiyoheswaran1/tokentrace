@@ -45,4 +45,71 @@ describe("pricing manifest normalization", () => {
       outputTokenPrice: null
     });
   });
+
+  it("drops malformed source entries and rejects object or whitespace model identifiers", () => {
+    const manifest = normalizePricingManifest({
+      schemaVersion: 1,
+      name: { bad: true },
+      effectiveFrom: "   ",
+      checkedAt: 12345,
+      currency: { code: "EUR" },
+      unit: "",
+      sources: [
+        null,
+        "openai",
+        { providerId: "", name: "Blank id", url: "https://example.com" },
+        { providerId: "xai", name: { bad: true }, url: "https://x.ai" },
+        { providerId: "openai", name: "OpenAI", url: "https://openai.com/api/pricing/" },
+        { providerId: "anthropic", name: "Anthropic", url: 42 }
+      ],
+      models: [
+        null,
+        { id: { bad: true }, providerId: "openai", name: "bad-id" },
+        { id: "whitespace-name", providerId: "openai", name: "   " },
+        { id: "bad-provider", providerId: {}, name: "Bad Provider" },
+        {
+          id: "  openai-valid  ",
+          providerId: " openai ",
+          name: " gpt-test ",
+          inputTokenPrice: 1,
+          outputTokenPrice: 2,
+          sourceUrl: { bad: true }
+        }
+      ]
+    });
+
+    expect(manifest.name).toBe("TokenTrace model-rate manifest");
+    expect(manifest.currency).toBe("USD");
+    expect(manifest.unit).toBe("USD per 1M tokens");
+    expect(manifest.effectiveFrom).not.toBe("   ");
+    expect(manifest.checkedAt).not.toBe("12345");
+    expect(manifest.sources).toEqual([
+      { providerId: "openai", name: "OpenAI", url: "https://openai.com/api/pricing/" },
+      { providerId: "anthropic", name: "Anthropic", url: "" }
+    ]);
+    expect(manifest.models).toEqual([
+      {
+        id: "openai-valid",
+        providerId: "openai",
+        name: "gpt-test",
+        inputTokenPrice: 1,
+        outputTokenPrice: 2,
+        cachedInputTokenPrice: null,
+        cacheWriteTokenPrice: null,
+        sourceUrl: null
+      }
+    ]);
+  });
+
+  it("rejects manifests where every model row has invalid identifiers", () => {
+    expect(() =>
+      normalizePricingManifest({
+        schemaVersion: 1,
+        models: [
+          { id: {}, providerId: "openai", name: "obj-id" },
+          { id: "ws", providerId: "   ", name: "ws-provider" }
+        ]
+      })
+    ).toThrow("Model-rate manifest does not contain any valid model rows.");
+  });
 });

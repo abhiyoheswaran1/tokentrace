@@ -258,6 +258,11 @@ try {
     };
     assertDiscoverySmoke(bin, tempRoot, cliEnv);
 
+    const preflight = runJson(bin, ["preflight", "--json"], { cwd: tempRoot, env: cliEnv });
+    if (preflight.schemaVersion !== "tokentrace.preflight.v1") {
+      throw new Error("Packed tokentrace preflight --json is missing expected schemaVersion.");
+    }
+
     await runServeSmoke(bin, tempRoot, {
       ...process.env,
       CI: "true",

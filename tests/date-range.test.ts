@@ -69,4 +69,27 @@ describe("date range resolution", () => {
       "/repair?key=repair%3Av1%3Aabc&range=7d"
     );
   });
+
+  it("keeps non-DST boundary days at local midnight across midnight spring-forward transitions", () => {
+    const previousTz = process.env.TZ;
+    process.env.TZ = "America/Havana";
+    try {
+      const springForwardNoon = new Date(2026, 2, 8, 12);
+      const range = resolveDateRange(new URLSearchParams("range=7d"), springForwardNoon);
+      const from = new Date(range.filters.from as number);
+      const to = new Date(range.filters.to as number);
+
+      expect(range.fromInput).toBe("2026-03-02");
+      expect(range.toInput).toBe("2026-03-08");
+      expect([from.getFullYear(), from.getMonth() + 1, from.getDate(), from.getHours(), from.getMinutes(), from.getSeconds()]).toEqual([
+        2026, 3, 2, 0, 0, 0
+      ]);
+      expect([to.getFullYear(), to.getMonth() + 1, to.getDate(), to.getHours(), to.getMinutes(), to.getSeconds()]).toEqual([
+        2026, 3, 9, 0, 0, 0
+      ]);
+    } finally {
+      if (previousTz === undefined) delete process.env.TZ;
+      else process.env.TZ = previousTz;
+    }
+  });
 });

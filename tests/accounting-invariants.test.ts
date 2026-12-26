@@ -92,4 +92,26 @@ describe("accounting invariants", () => {
     expect(report.balanceDeltaTokens).toBe(20);
     expect(report.notes.join(" ")).toContain("20 tokens are outside the visible buckets");
   });
+
+  it("flags offsetting per-row balance deltas that cancel out to zero globally", async () => {
+    const { buildAccountingInvariants, sqlite } = await loadAccounting();
+    sqlite.prepare("INSERT INTO providers (id, name, type) VALUES ('openai', 'OpenAI', 'llm-provider')").run();
+    sqlite.prepare("INSERT INTO tools (id, provider_id, name) VALUES ('codex-cli', 'openai', 'Codex CLI')").run();
+    sqlite.prepare("INSERT INTO sessions (id, source_id, tool_id, source_file) VALUES ('session-1', 'source-1', 'codex-cli', '/tmp/codex.jsonl')").run();
+    sqlite
+      .prepare(
+        `INSERT INTO interactions
+          (id, source_id, session_id, role, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, reasoning_tokens, total_tokens)
+         VALUES
+          ('i1', 'i1', 'session-1', 'assistant', 10, 20, 30, 0, 0, 80),
+          ('i2', 'i2', 'session-1', 'assistant', 50, 30, 20, 0, 0, 80)`
+      )
+      .run();
+
+    const report = buildAccountingInvariants();
+
+    expect(report.balanceDeltaTokens).toBe(0);
+    expect(report.status).toBe("review");
+    expect(report.notes.join(" ")).toContain("40 tokens have offsetting per-row bucket deltas");
+  });
 });

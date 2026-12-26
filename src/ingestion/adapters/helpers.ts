@@ -404,10 +404,20 @@ export function sessionNameFromFile(filePath: string) {
 }
 
 export function fileLooksLikeJsonl(sample: string) {
-  const lines = sample
+  const trimmed = sample.trim();
+  if (!trimmed) return false;
+  const lines = trimmed
     .split(/\r?\n/)
     .map((line) => line.trim())
     .filter(Boolean)
     .slice(0, 5);
-  return lines.length > 0 && lines.every((line) => safeJsonParse(line) !== null);
+  if (!lines.length) return false;
+  if (lines.length === 1) {
+    return asObject(safeJsonParse(lines[0]!)) !== null;
+  }
+  if (safeJsonParse(trimmed) !== null) {
+    return false;
+  }
+  const objectLines = lines.filter((line) => asObject(safeJsonParse(line)) !== null).length;
+  return objectLines >= 2 && objectLines * 2 > lines.length;
 }

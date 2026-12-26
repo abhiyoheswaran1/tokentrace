@@ -4,11 +4,54 @@ export type JsonObjectResult =
   | { ok: true; body: JsonObject }
   | { ok: false; error: string };
 
-async function readJsonObjectText(request: Request, allowEmpty: boolean): Promise<JsonObjectResult> {
+export const MAX_JSON_BODY_BYTES = 1024 * 1024;
+
+async function readJsonObjectText(
+  request: Request,
+  allowEmpty: boolean,
+  maxBytes = MAX_JSON_BODY_BYTES
+): Promise<JsonObjectResult> {
+  const contentLengthHeader = request.headers.get("content-length");
+  if (contentLengthHeader !== null) {
+    const contentLength = Number(contentLengthHeader.trim());
+    if (Number.isFinite(contentLength) && contentLength > maxBytes) {
+      return { ok: false, error: "request body is too large" };
+    }
+  }
+
   let text: string;
 
   try {
-    text = await request.text();
+    if (request.body) {
+      const reader = request.body.getReader();
+      const chunks: Uint8Array[] = [];
+      let totalBytes = 0;
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (!value || value.byteLength === 0) continue;
+        totalBytes += value.byteLength;
+        if (totalBytes > maxBytes) {
+          await reader.cancel().catch(() => {});
+          return { ok: false, error: "request body is too large" };
+        }
+        chunks.push(value);
+      }
+
+      const combined = new Uint8Array(totalBytes);
+      let offset = 0;
+      for (const chunk of chunks) {
+        combined.set(chunk, offset);
+        offset += chunk.byteLength;
+      }
+      text = new TextDecoder().decode(combined);
+    } else {
+      text = await request.text();
+      if (new TextEncoder().encode(text).byteLength > maxBytes) {
+        return { ok: false, error: "request body is too large" };
+      }
+    }
   } catch {
     return { ok: false, error: "request body must be valid JSON" };
   }

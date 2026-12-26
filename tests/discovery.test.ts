@@ -2,7 +2,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { discoverFiles, discoverFilesWithIgnored } from "@/src/ingestion/discovery";
+import { discoverFiles, discoverFilesWithIgnored, expandHome } from "@/src/ingestion/discovery";
 
 describe("file discovery", () => {
   it("keeps Claude project transcripts and ignores Claude support files", async () => {
@@ -63,5 +63,99 @@ describe("file discovery", () => {
     } finally {
       await fs.rm(tempDir, { recursive: true, force: true });
     }
+  });
+
+  it("skips unreadable sibling directories without aborting discovery", async () => {
+    if (process.platform === "win32" || process.getuid?.() === 0) {
+      return;
+    }
+    const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "tokentrace-discovery-eacces-"));
+    const claudeRoot = path.join(tempDir, ".claude");
+    const lockedDir = path.join(claudeRoot, "projects", "locked");
+    const siblingTranscript = path.join(claudeRoot, "projects", "readable", "session.jsonl");
+    const hiddenTranscript = path.join(lockedDir, "hidden.jsonl");
+
+    try {
+      await fs.mkdir(lockedDir, { recursive: true });
+      await fs.mkdir(path.dirname(siblingTranscript), { recursive: true });
+      await fs.writeFile(siblingTranscript, JSON.stringify({ type: "assistant" }) + "\n");
+      await fs.writeFile(hiddenTranscript, JSON.stringify({ type: "assistant" }) + "\n");
+      await fs.chmod(lockedDir, 0o000);
+
+      const discovery = await discoverFilesWithIgnored([claudeRoot]);
+
+      expect(discovery.candidates.map((file) => file.path)).toEqual([siblingTranscript]);
+      expect(discovery.ignored).toEqual([]);
+    } finally {
+      await fs.chmod(lockedDir, 0o755).catch(() => {});
+      await fs.rm(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  it("ignores symlinked files, symlink escapes, and cyclic directory symlinks", async () => {
+    const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "tokentrace-discovery-symlink-"));
+    const outsideDir = await fs.mkdtemp(path.join(os.tmpdir(), "tokentrace-discovery-outside-"));
+    try {
+      const claudeRoot = path.join(tempDir, ".claude");
+      const projectDir = path.join(claudeRoot, "projects", "demo");
+      const realTranscript = path.join(projectDir, "session.jsonl");
+      const outsideFile = path.join(outsideDir, "escape.jsonl");
+      const localTarget = path.join(tempDir, "target.jsonl");
+
+      await fs.mkdir(projectDir, { recursive: true });
+      await fs.writeFile(realTranscript, JSON.stringify({ type: "assistant" }) + "\n");
+      await fs.writeFile(outsideFile, JSON.stringify({ type: "assistant" }) + "\n");
+      await fs.writeFile(localTarget, JSON.stringify({ type: "assistant" }) + "\n");
+
+      try {
+        await fs.symlink(localTarget, path.join(projectDir, "linked-session.jsonl"));
+        await fs.symlink(outsideFile, path.join(projectDir, "escape-session.jsonl"));
+        await fs.symlink(claudeRoot, path.join(projectDir, "cycle"));
+      } catch {
+        return; // environment without symlink permission; nothing to assert
+      }
+
+      const discovery = await discoverFilesWithIgnored([claudeRoot]);
+
+      expect(discovery.candidates.map((file) => file.path)).toEqual([realTranscript]);
+      expect(discovery.ignored).toEqual([]);
+    } finally {
+      await fs.rm(tempDir, { recursive: true, force: true });
+      await fs.rm(outsideDir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("expandHome", () => {
+  const originalPlatform = Object.getOwnPropertyDescriptor(process, "platform");
+
+  function withPlatform(platform: NodeJS.Platform, fn: () => void) {
+    Object.defineProperty(process, "platform", { value: platform, configurable: true });
+    try {
+      fn();
+    } finally {
+      if (originalPlatform) {
+        Object.defineProperty(process, "platform", originalPlatform);
+      }
+    }
+  }
+
+  it("expands '~' and '~/...' paths", () => {
+    expect(expandHome("~")).toBe(os.homedir());
+    expect(expandHome("~/.claude/session.jsonl")).toBe(
+      path.join(os.homedir(), ".claude/session.jsonl")
+    );
+    expect(expandHome("/tmp/logs")).toBe("/tmp/logs");
+  });
+
+  it("expands '~\\\\...' paths only on Windows", () => {
+    withPlatform("win32", () => {
+      expect(expandHome("~\\.claude\\session.jsonl")).toBe(
+        path.join(os.homedir(), ".claude\\session.jsonl")
+      );
+    });
+    withPlatform("darwin", () => {
+      expect(expandHome("~\\.claude\\session.jsonl")).toBe("~\\.claude\\session.jsonl");
+    });
   });
 });

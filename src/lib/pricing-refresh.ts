@@ -1,6 +1,7 @@
 import { sqlite } from "@/src/db/client";
 import { recalculateInteractionCosts } from "@/src/lib/cost-recalculation";
-import { buildUnknownCostRepairWorkbench, saveUnknownCostReview } from "@/src/lib/unknown-cost-repair";
+import { buildUnknownCostRepairWorkbench } from "@/src/lib/unknown-cost-repair";
+import { saveUnknownCostReviewWithResolver } from "@/src/lib/unknown-cost-repair/reviews";
 import {
   DEFAULT_PRICING_MANIFEST_URL,
   getBundledPricingManifest,
@@ -63,20 +64,130 @@ function shouldSkipRefresh(rawMetadata: unknown, force: boolean) {
   return parseMetadata(rawMetadata).managedBy === "user";
 }
 
-async function fetchRemoteManifest(url: string) {
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 5000);
-  const response = await fetch(url, {
-    signal: controller.signal,
-    headers: {
-      accept: "application/json",
-      "user-agent": "TokenTrace model-rate refresh"
-    }
-  }).finally(() => clearTimeout(timeout));
-  if (!response.ok) {
-    throw new Error(`Model-rate manifest request failed with HTTP ${response.status}.`);
+const REMOTE_MANIFEST_TIMEOUT_MS = 5000;
+const MAX_PRICING_MANIFEST_BYTES = 2 * 1024 * 1024;
+
+function assertHttpUrl(url: string) {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    throw new Error(`Invalid model-rate manifest URL: ${url}`);
   }
-  return normalizePricingManifest(await response.json());
+  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+    throw new Error(`Unsupported model-rate manifest URL scheme: ${parsed.protocol}`);
+  }
+  return parsed.toString();
+}
+
+function manifestTooLargeError() {
+  return new Error(`Model-rate manifest exceeds maximum allowed size (${MAX_PRICING_MANIFEST_BYTES} bytes).`);
+}
+
+function abortReason(signal: AbortSignal) {
+  return signal.reason instanceof Error
+    ? signal.reason
+    : new DOMException("The operation was aborted.", "AbortError");
+}
+
+async function readBoundedBodyText(response: Response, signal: AbortSignal): Promise<string> {
+  const contentLengthHeader = response.headers?.get?.("content-length");
+  if (contentLengthHeader) {
+    const contentLength = Number(contentLengthHeader);
+    if (Number.isFinite(contentLength) && contentLength > MAX_PRICING_MANIFEST_BYTES) {
+      void response.body?.cancel().catch(() => {});
+      throw manifestTooLargeError();
+    }
+  }
+
+  if (response.body) {
+    const reader = response.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let totalBytes = 0;
+
+    let onAbort: (() => void) | null = null;
+    const aborted = new Promise<never>((_, reject) => {
+      if (signal.aborted) {
+        void reader.cancel().catch(() => {});
+        reject(abortReason(signal));
+        return;
+      }
+      onAbort = () => {
+        reject(abortReason(signal));
+        void reader.cancel().catch(() => {});
+      };
+      signal.addEventListener("abort", onAbort, { once: true });
+    });
+
+    try {
+      while (true) {
+        const readPromise = reader.read();
+        readPromise.catch(() => {});
+        const { done, value } = await Promise.race([readPromise, aborted]);
+        if (signal.aborted) {
+          throw abortReason(signal);
+        }
+        if (done) break;
+        if (!value) continue;
+        totalBytes += value.byteLength;
+        if (totalBytes > MAX_PRICING_MANIFEST_BYTES) {
+          void reader.cancel().catch(() => {});
+          throw manifestTooLargeError();
+        }
+        chunks.push(value);
+      }
+      if (signal.aborted) {
+        throw abortReason(signal);
+      }
+    } finally {
+      if (onAbort) signal.removeEventListener("abort", onAbort);
+      try {
+        reader.releaseLock();
+      } catch {
+        // Ignore if a stalled read is still pending after abort.
+      }
+    }
+
+    const combined = new Uint8Array(totalBytes);
+    let offset = 0;
+    for (const chunk of chunks) {
+      combined.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    return new TextDecoder().decode(combined);
+  }
+
+  const text = await response.text();
+  if (Buffer.byteLength(text, "utf8") > MAX_PRICING_MANIFEST_BYTES) {
+    throw manifestTooLargeError();
+  }
+  return text;
+}
+
+async function fetchRemoteManifest(url: string) {
+  const validatedUrl = assertHttpUrl(url);
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), REMOTE_MANIFEST_TIMEOUT_MS);
+  try {
+    const response = await fetch(validatedUrl, {
+      signal: controller.signal,
+      headers: {
+        accept: "application/json",
+        "user-agent": "TokenTrace model-rate refresh"
+      }
+    });
+    if (response.url) {
+      assertHttpUrl(response.url);
+    }
+    if (!response.ok) {
+      void response.body?.cancel().catch(() => {});
+      throw new Error(`Model-rate manifest request failed with HTTP ${response.status}.`);
+    }
+    const bodyText = await readBoundedBodyText(response, controller.signal);
+    return normalizePricingManifest(JSON.parse(bodyText));
+  } finally {
+    clearTimeout(timeout);
+  }
 }
 
 async function loadManifest(options: RefreshOptions) {
@@ -192,13 +303,27 @@ function importManifest(manifest: PricingManifest, source: "bundled" | "remote",
 }
 
 function markResolvedPricingRefreshGroups(repairDelta: RepairDelta) {
-  for (const group of repairDelta.resolvedGroups) {
-    saveUnknownCostReview({
-      key: group.key,
-      status: "resolved",
-      notes: "Resolved after model-rate refresh recalculated local interaction costs."
-    });
-  }
+  if (!repairDelta.resolvedGroups.length) return;
+  const transaction = sqlite.transaction(() => {
+    for (const group of repairDelta.resolvedGroups) {
+      saveUnknownCostReviewWithResolver(
+        {
+          key: group.key,
+          sourceFile: group.sourceFile,
+          model: group.model,
+          cause: group.cause,
+          status: "resolved",
+          notes: "Resolved after model-rate refresh recalculated local interaction costs."
+        },
+        () => ({
+          sourceFile: group.sourceFile,
+          model: group.model,
+          cause: group.cause
+        })
+      );
+    }
+  });
+  transaction();
 }
 
 function pricingRefreshDelta(beforeRepair: RepairDeltaSnapshot) {

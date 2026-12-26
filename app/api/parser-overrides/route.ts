@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { readJsonObject } from "@/src/lib/api-json";
 import {
   clearParserOverride,
   listParserOverrides,
@@ -7,24 +8,16 @@ import {
 
 export const dynamic = "force-dynamic";
 
-type WriteBody = {
-  path?: unknown;
-  parserId?: unknown;
-  excluded?: unknown;
-  note?: unknown;
-};
-
 export async function GET() {
   return NextResponse.json({ overrides: listParserOverrides() });
 }
 
 export async function POST(request: Request) {
-  let body: WriteBody;
-  try {
-    body = (await request.json()) as WriteBody;
-  } catch {
-    return NextResponse.json({ error: "Request body must be JSON." }, { status: 400 });
+  const parsed = await readJsonObject(request);
+  if (!parsed.ok) {
+    return NextResponse.json({ error: parsed.error }, { status: 400 });
   }
+  const body = parsed.body;
 
   const path = typeof body.path === "string" ? body.path.trim() : "";
   if (!path) return NextResponse.json({ error: "path is required" }, { status: 400 });
@@ -52,13 +45,11 @@ export async function POST(request: Request) {
 }
 
 export async function DELETE(request: Request) {
-  let body: { path?: unknown };
-  try {
-    body = (await request.json()) as { path?: unknown };
-  } catch {
-    return NextResponse.json({ error: "Request body must be JSON." }, { status: 400 });
+  const parsed = await readJsonObject(request);
+  if (!parsed.ok) {
+    return NextResponse.json({ error: parsed.error }, { status: 400 });
   }
-  const path = typeof body.path === "string" ? body.path.trim() : "";
+  const path = typeof parsed.body.path === "string" ? parsed.body.path.trim() : "";
   if (!path) return NextResponse.json({ error: "path is required" }, { status: 400 });
   const removed = clearParserOverride(path);
   return NextResponse.json({ removed, path });

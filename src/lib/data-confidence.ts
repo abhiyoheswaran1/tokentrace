@@ -19,8 +19,12 @@ export type DataConfidenceScore = {
   repairHref: string | null;
 };
 
+function nonNegativeFinite(value: number) {
+  return Number.isFinite(value) && value > 0 ? value : 0;
+}
+
 function ratio(value: number, total: number) {
-  if (total <= 0) return 0;
+  if (!Number.isFinite(value) || !Number.isFinite(total) || total <= 0) return 0;
   return Math.max(0, Math.min(1, value / total));
 }
 
@@ -32,14 +36,23 @@ function grade(score: number, totalInteractions: number): DataConfidenceGrade {
 }
 
 export function buildDataConfidenceScore(input: DataConfidenceInput): DataConfidenceScore {
-  const total = input.totalInteractions;
-  const exactRatio = ratio(input.exactTokenInteractions, total);
-  const tokenizerRatio = ratio(input.tokenizerEstimateInteractions, total);
-  const simpleRatio = ratio(input.simpleEstimateInteractions, total);
-  const unknownTokenRatio = ratio(input.unknownTokenInteractions, total);
-  const pricedRatio = ratio(input.pricedCostInteractions, total);
-  const unknownCostRatio = ratio(input.unknownCostInteractions, total);
-  const parser = input.parserConfidence == null ? 0.7 : Math.max(0, Math.min(1, input.parserConfidence));
+  const total = nonNegativeFinite(input.totalInteractions);
+  const exactCount = nonNegativeFinite(input.exactTokenInteractions);
+  const tokenizerCount = nonNegativeFinite(input.tokenizerEstimateInteractions);
+  const simpleCount = nonNegativeFinite(input.simpleEstimateInteractions);
+  const unknownTokenCount = nonNegativeFinite(input.unknownTokenInteractions);
+  const pricedCount = nonNegativeFinite(input.pricedCostInteractions);
+  const unknownCostCount = nonNegativeFinite(input.unknownCostInteractions);
+  const exactRatio = ratio(exactCount, total);
+  const tokenizerRatio = ratio(tokenizerCount, total);
+  const simpleRatio = ratio(simpleCount, total);
+  const unknownTokenRatio = ratio(unknownTokenCount, total);
+  const pricedRatio = ratio(pricedCount, total);
+  const unknownCostRatio = ratio(unknownCostCount, total);
+  const parser =
+    input.parserConfidence != null && Number.isFinite(input.parserConfidence)
+      ? Math.max(0, Math.min(1, input.parserConfidence))
+      : 0.7;
   const freshness =
     input.scanFreshness === "fresh"
       ? 1
@@ -61,16 +74,16 @@ export function buildDataConfidenceScore(input: DataConfidenceInput): DataConfid
     `Cost coverage: ${Math.round(pricedRatio * 100)}% priced.`
   ];
 
-  if (input.unknownCostInteractions > 0) {
-    drivers.push(`Repair unknown costs for ${input.unknownCostInteractions.toLocaleString()} interactions.`);
+  if (unknownCostCount > 0) {
+    drivers.push(`Repair unknown costs for ${unknownCostCount.toLocaleString()} interactions.`);
   }
-  if (input.simpleEstimateInteractions > 0 || input.unknownTokenInteractions > 0) {
+  if (simpleCount > 0 || unknownTokenCount > 0) {
     drivers.push("Improve parser coverage to reduce simple or unknown token estimates.");
   }
   if (input.scanFreshness === "stale") {
     drivers.push("Run a fresh scan.");
   }
-  if (input.parserConfidence != null && input.parserConfidence < 0.75) {
+  if (input.parserConfidence != null && Number.isFinite(input.parserConfidence) && input.parserConfidence < 0.75) {
     drivers.push("Review parser confidence for this evidence path.");
   }
 
@@ -78,6 +91,6 @@ export function buildDataConfidenceScore(input: DataConfidenceInput): DataConfid
     score,
     grade: grade(score, total),
     drivers,
-    repairHref: input.unknownCostInteractions > 0 ? "/repair" : null
+    repairHref: unknownCostCount > 0 ? "/repair" : null
   };
 }

@@ -22,6 +22,19 @@ function titleFor(session: SessionRow) {
   return session.title?.trim() || `${session.tool} session`;
 }
 
+function finiteOrZero(value: number | null | undefined): number {
+  return typeof value === "number" && Number.isFinite(value) ? value : 0;
+}
+
+function finiteOrNull(value: number | null | undefined): number | null {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+function activeMultiple(row: SessionComparisonRow) {
+  const value = row.flag === "cost outlier" ? row.costMultiple ?? row.tokenMultiple : row.tokenMultiple;
+  return Number.isFinite(value) ? value : 0;
+}
+
 export function buildSessionComparisons(sessions: SessionRow[]): SessionComparisonRow[] {
   const groups = new Map<string, SessionRow[]>();
   sessions.forEach((session) => {
@@ -34,15 +47,21 @@ export function buildSessionComparisons(sessions: SessionRow[]): SessionComparis
   const rows: SessionComparisonRow[] = [];
   groups.forEach((group) => {
     if (group.length < 3) return;
-    const medianTokens = median(group.map((session) => session.totalTokens).filter((value) => value > 0));
-    const medianCost = median(group.map((session) => session.cost ?? 0).filter((value) => value > 0));
+    const medianTokens = median(
+      group.map((session) => finiteOrZero(session.totalTokens)).filter((value) => value > 0)
+    );
+    const medianCost = median(
+      group.map((session) => finiteOrZero(session.cost)).filter((value) => value > 0)
+    );
     if (medianTokens <= 0) return;
 
     group.forEach((session) => {
-      const tokenMultiple = session.totalTokens / medianTokens;
-      const costMultiple = medianCost > 0 && session.cost != null ? session.cost / medianCost : null;
-      const isTokenOutlier = session.totalTokens >= 5_000 && tokenMultiple >= 3;
-      const isCostOutlier = session.cost != null && session.cost >= 1 && costMultiple != null && costMultiple >= 3;
+      const totalTokens = finiteOrZero(session.totalTokens);
+      const cost = finiteOrNull(session.cost);
+      const tokenMultiple = totalTokens / medianTokens;
+      const costMultiple = medianCost > 0 && cost != null ? cost / medianCost : null;
+      const isTokenOutlier = totalTokens >= 5_000 && tokenMultiple >= 3;
+      const isCostOutlier = cost != null && cost >= 1 && costMultiple != null && costMultiple >= 3;
       if (!isTokenOutlier && !isCostOutlier) return;
 
       const flag = isTokenOutlier ? "token outlier" : "cost outlier";
@@ -53,8 +72,8 @@ export function buildSessionComparisons(sessions: SessionRow[]): SessionComparis
         project: session.project,
         tool: session.tool,
         models: session.models,
-        totalTokens: session.totalTokens,
-        cost: session.cost,
+        totalTokens,
+        cost,
         peerSessions: group.length,
         peerMedianTokens: medianTokens,
         peerMedianCost: medianCost > 0 ? medianCost : null,
@@ -64,8 +83,8 @@ export function buildSessionComparisons(sessions: SessionRow[]): SessionComparis
         flag,
         evidence:
           flag === "token outlier"
-            ? `${titleFor(session)} used ${formatTokens(session.totalTokens)}, ${tokenMultiple.toFixed(1)}x its peer median.`
-            : `${titleFor(session)} cost ${formatCurrency(session.cost)}, ${(costMultiple ?? 0).toFixed(1)}x its peer median.`,
+            ? `${titleFor(session)} used ${formatTokens(totalTokens)}, ${tokenMultiple.toFixed(1)}x its peer median.`
+            : `${titleFor(session)} cost ${formatCurrency(cost)}, ${(costMultiple ?? 0).toFixed(1)}x its peer median.`,
         action: "Compare this session against similar project, tool, and model sessions.",
         href: session.sourceHref
       });
@@ -74,6 +93,6 @@ export function buildSessionComparisons(sessions: SessionRow[]): SessionComparis
 
   const severityRank = { high: 0, medium: 1, low: 2 };
   return rows
-    .sort((a, b) => severityRank[a.severity] - severityRank[b.severity] || b.tokenMultiple - a.tokenMultiple)
+    .sort((a, b) => severityRank[a.severity] - severityRank[b.severity] || activeMultiple(b) - activeMultiple(a))
     .slice(0, 12);
 }

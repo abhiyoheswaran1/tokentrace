@@ -5,8 +5,14 @@ export function number(value: unknown) {
   return typeof value === "number" && Number.isFinite(value) ? value : 0;
 }
 
+function isFiniteTimestamp(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value);
+}
+
 function dateStringFromTimestamp(timestamp: number) {
+  if (!Number.isFinite(timestamp)) return null;
   const date = new Date(timestamp);
+  if (Number.isNaN(date.getTime())) return null;
   return [
     date.getFullYear(),
     String(date.getMonth() + 1).padStart(2, "0"),
@@ -16,8 +22,7 @@ function dateStringFromTimestamp(timestamp: number) {
 
 function addCalendarDays(value: string, days: number) {
   const [year = NaN, month = NaN, day = NaN] = value.split("-").map(Number);
-  const date = new Date(year, month - 1, day);
-  date.setDate(date.getDate() + days);
+  const date = new Date(year, month - 1, day + days);
   return dateStringFromTimestamp(date.getTime());
 }
 
@@ -34,15 +39,17 @@ function emptyTrendPoint(date: string): TrendPoint {
 }
 
 function trendBounds(points: TrendPoint[], filters: AnalyticsFilters) {
+  const fromTs = filters.from;
+  const toTs = filters.to;
+  if (fromTs != null && !isFiniteTimestamp(fromTs)) return null;
+  if (toTs != null && !isFiniteTimestamp(toTs)) return null;
+  if (fromTs != null && toTs != null && toTs <= fromTs) return null;
+
   const firstDataDate = points[0]?.date;
   const lastDataDate = points.at(-1)?.date;
-  const fromDate = filters.from != null ? dateStringFromTimestamp(filters.from) : firstDataDate;
-  const toExclusiveDate =
-    filters.to != null
-      ? addCalendarDays(dateStringFromTimestamp(filters.to - 1), 1)
-      : lastDataDate
-        ? addCalendarDays(lastDataDate, 1)
-        : null;
+  const fromDate = fromTs != null ? dateStringFromTimestamp(fromTs) : firstDataDate;
+  const toInclusiveDate = toTs != null ? dateStringFromTimestamp(toTs - 1) : lastDataDate;
+  const toExclusiveDate = toInclusiveDate ? addCalendarDays(toInclusiveDate, 1) : null;
 
   if (!fromDate || !toExclusiveDate || fromDate >= toExclusiveDate) return null;
   return { fromDate, toExclusiveDate };
@@ -55,8 +62,8 @@ export function fillMissingTrendDays(points: TrendPoint[], filters: AnalyticsFil
   const byDate = new Map(points.map((point) => [point.date, point]));
   const filled: TrendPoint[] = [];
   for (
-    let date = bounds.fromDate;
-    date < bounds.toExclusiveDate;
+    let date: string | null = bounds.fromDate;
+    date && date < bounds.toExclusiveDate;
     date = addCalendarDays(date, 1)
   ) {
     filled.push(byDate.get(date) ?? emptyTrendPoint(date));
@@ -102,11 +109,11 @@ export function numberMetadata(value: unknown, key: string) {
 export function timestampWhere(filters: AnalyticsFilters = {}, alias = "i", prefix = "WHERE") {
   const clauses: string[] = [];
   const params: unknown[] = [];
-  if (filters.from != null) {
+  if (isFiniteTimestamp(filters.from)) {
     clauses.push(`${alias}.timestamp >= ?`);
     params.push(filters.from);
   }
-  if (filters.to != null) {
+  if (isFiniteTimestamp(filters.to)) {
     clauses.push(`${alias}.timestamp < ?`);
     params.push(filters.to);
   }
@@ -119,11 +126,11 @@ export function timestampWhere(filters: AnalyticsFilters = {}, alias = "i", pref
 export function timestampJoinCondition(filters: AnalyticsFilters = {}, alias = "i") {
   const clauses: string[] = [];
   const params: unknown[] = [];
-  if (filters.from != null) {
+  if (isFiniteTimestamp(filters.from)) {
     clauses.push(`${alias}.timestamp >= ?`);
     params.push(filters.from);
   }
-  if (filters.to != null) {
+  if (isFiniteTimestamp(filters.to)) {
     clauses.push(`${alias}.timestamp < ?`);
     params.push(filters.to);
   }

@@ -112,6 +112,18 @@ describe("parseStructuredQueryArgs", () => {
     ).toThrow("Missing value for --from");
   });
 
+  it("rejects empty space-separated flag values cleanly", () => {
+    expect(() =>
+      parseStructuredQueryArgs(["--group-by", "model", "--metric", "cost", "--from", ""])
+    ).toThrow("Missing value for --from");
+    expect(() =>
+      parseStructuredQueryArgs(["--group-by", "model", "--metric", "cost", "--model", ""])
+    ).toThrow("Missing value for --model");
+    expect(() =>
+      parseStructuredQueryArgs(["--group-by", "model", "--metric", "cost", "--range", "7d", "--from", ""])
+    ).toThrow("Missing value for --from");
+  });
+
   it("requires --group-by and --metric outside of --help", () => {
     expect(() => parseStructuredQueryArgs([])).toThrow("--group-by is required");
     expect(() => parseStructuredQueryArgs(["--group-by", "model"])).toThrow("--metric is required");

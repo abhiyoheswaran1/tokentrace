@@ -73,8 +73,18 @@ export function buildPostSessionReview(input: PostSessionReviewInput): PostSessi
     input.scanDiff.delta.recordsImported > 0
       ? input.scanDiff.delta.recordsImported
       : input.scanDiff.current.recordsImported;
-  const parserWarningSources = input.sessions
-    .filter((session) => session.parserStatus && session.parserStatus !== "imported")
+  const uniqueWarningSessions = Array.from(
+    input.sessions
+      .filter((session) => session.parserStatus && session.parserStatus !== "imported")
+      .reduce((map, session) => {
+        if (!map.has(session.sourceFile)) {
+          map.set(session.sourceFile, session);
+        }
+        return map;
+      }, new Map<string, PostSessionReviewSession>())
+      .values()
+  );
+  const parserWarningSources = uniqueWarningSessions
     .slice(0, 5)
     .map((session) => ({
       sourceFile: session.sourceFile,
@@ -106,7 +116,7 @@ export function buildPostSessionReview(input: PostSessionReviewInput): PostSessi
     newlyImportedRecords,
     scannedFiles: input.scanDiff.current.filesScanned,
     unknownCostInteractions: input.summary.unknownCostInteractions,
-    parserWarnings: parserWarningSources.length,
+    parserWarnings: uniqueWarningSessions.length,
     guardrails: {
       monthLabel: input.usageGuardrails.monthLabel,
       cost: {

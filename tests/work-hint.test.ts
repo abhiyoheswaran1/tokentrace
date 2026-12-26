@@ -132,9 +132,14 @@ describe("work-hint pure helpers", () => {
       ["doctor", "--help"],
       ["doctor", "-h"],
       ["doctor", "--json"],
+      ["report"],
+      ["report", "--since", "yesterday"],
+      ["report", "--type", "weekly-usage"],
+      ["report", "--saved", "weekly"],
       ["report", "--markdown"],
       ["report", "--html"],
       ["report", "--csv"],
+      ["report", "--list-saved", "--json"],
       ["report", "--saved", "weekly", "--format", "json"],
       ["report", "--saved", "weekly", "--format=html"],
       ["pricing", "refresh"]
@@ -143,6 +148,8 @@ describe("work-hint pure helpers", () => {
     for (const args of suppressedArgs) {
       expect(shouldEmitWorkHint({ args, env: {} }), JSON.stringify(args)).toBe(false);
     }
+
+    expect(shouldEmitWorkHint({ args: ["report", "--list-saved"], env: {} })).toBe(true);
   });
 });
 
@@ -219,5 +226,19 @@ describe("work-hint CLI integration", () => {
     expect(result.stderr).toBe("");
     expect(result.stdout).not.toContain(WORK_HINT_LINE);
     expect(() => JSON.parse(result.stdout)).not.toThrow();
+  });
+
+  it("hides the hint for default Markdown report output", async () => {
+    const home = await tempHome();
+    const result = spawnSync(process.execPath, ["bin/tokentrace.js", "report"], {
+      cwd: process.cwd(),
+      encoding: "utf8",
+      timeout: 60_000,
+      env: cleanLocalEnv(home)
+    });
+
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stderr).toBe("");
+    expect(result.stdout).not.toContain(WORK_HINT_LINE);
   });
 });

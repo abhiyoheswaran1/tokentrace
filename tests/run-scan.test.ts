@@ -489,4 +489,41 @@ describe("runScan result messages", () => {
       "Removed 1 previously imported session from paths now classified as non-usage support files."
     );
   });
+
+  it("assigns distinct scanRunId values when multiple scans start in the same millisecond", async () => {
+    const { runScan, scanDir } = await loadRunScan();
+    const dateNowSpy = vi.spyOn(Date, "now").mockReturnValue(1_770_000_000_000);
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(1_770_000_000_000);
+
+    try {
+      const [first, second] = await Promise.all([
+        runScan({ folders: [scanDir], includeDefaults: false }),
+        runScan({ folders: [scanDir], includeDefaults: false })
+      ]);
+
+      expect(first.scanRunId).not.toBe(second.scanRunId);
+      expect(first.errors).toEqual([]);
+      expect(second.errors).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+      dateNowSpy.mockRestore();
+    }
+  });
+
+  it("skips hashing files excluded by user override", async () => {
+    const { runScan, scanDir, sqlite } = await loadRunScan();
+    const { setParserOverride } = await import("@/src/lib/parser-overrides");
+    const excludedPath = path.join(scanDir, "excluded.jsonl");
+    await fs.writeFile(excludedPath, JSON.stringify({ model: "gpt-5.5" }) + "\n");
+    setParserOverride({ path: excludedPath, excluded: true, note: "ignore test file" });
+
+    const result = await runScan({ folders: [scanDir], includeDefaults: false });
+    const row = sqlite
+      .prepare("SELECT status, file_hash AS fileHash FROM scan_files WHERE path = ?")
+      .get(excludedPath) as { status: string; fileHash: string | null } | undefined;
+
+    expect(result.errors).toEqual([]);
+    expect(row).toEqual({ status: "skipped_excluded", fileHash: null });
+  });
 });

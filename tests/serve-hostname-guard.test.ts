@@ -4,7 +4,8 @@ import {
   formatServeUrl,
   formatUrlHostname,
   isLoopbackHostname,
-  normalizeBindHostname
+  normalizeBindHostname,
+  parseServeOptions
 } from "@/src/cli/serve.js";
 
 describe("serve hostname guard", () => {
@@ -53,5 +54,12 @@ describe("serve hostname guard", () => {
     expect(formatServeUrl("127.0.0.1", 3030)).toBe("http://127.0.0.1:3030");
     expect(() => new URL(formatServeUrl("::1", 3030))).not.toThrow();
     expect(() => new URL(formatServeUrl("[::1]", 3030))).not.toThrow();
+  });
+
+  it("falls back to PORT and default hostname when TOKENTRACE_* env vars are empty", () => {
+    expect(parseServeOptions([], { TOKENTRACE_PORT: "", PORT: "3210" }).port).toBe(3210);
+    expect(parseServeOptions([], { TOKENTRACE_PORT: "4040", PORT: "3210" }).port).toBe(4040);
+    expect(parseServeOptions([], { TOKENTRACE_PORT: "", PORT: "" }).port).toBeNull();
+    expect(parseServeOptions([], { TOKENTRACE_HOSTNAME: "" }).hostname).toBe("127.0.0.1");
   });
 });

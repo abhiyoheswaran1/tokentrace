@@ -43,24 +43,46 @@ function nullableNumber(value: unknown) {
   return null;
 }
 
-function validModel(value: unknown): PricingManifestModel | null {
-  if (!value || typeof value !== "object") return null;
-  const candidate = value as Partial<PricingManifestModel>;
-  if (!candidate.id || !candidate.providerId || !candidate.name) return null;
+function nonEmptyString(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
+
+function validSource(value: unknown): PricingManifest["sources"][number] | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const candidate = value as Partial<PricingManifest["sources"][number]>;
+  const providerId = nonEmptyString(candidate.providerId);
+  const name = nonEmptyString(candidate.name);
+  if (!providerId || !name) return null;
   return {
-    id: String(candidate.id),
-    providerId: String(candidate.providerId),
-    name: String(candidate.name),
+    providerId,
+    name,
+    url: nonEmptyString(candidate.url) ?? ""
+  };
+}
+
+function validModel(value: unknown): PricingManifestModel | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const candidate = value as Partial<PricingManifestModel>;
+  const id = nonEmptyString(candidate.id);
+  const providerId = nonEmptyString(candidate.providerId);
+  const name = nonEmptyString(candidate.name);
+  if (!id || !providerId || !name) return null;
+  return {
+    id,
+    providerId,
+    name,
     inputTokenPrice: nullableNumber(candidate.inputTokenPrice),
     outputTokenPrice: nullableNumber(candidate.outputTokenPrice),
     cachedInputTokenPrice: nullableNumber(candidate.cachedInputTokenPrice),
     cacheWriteTokenPrice: nullableNumber(candidate.cacheWriteTokenPrice),
-    sourceUrl: candidate.sourceUrl ? String(candidate.sourceUrl) : null
+    sourceUrl: nonEmptyString(candidate.sourceUrl)
   };
 }
 
 export function normalizePricingManifest(value: unknown): PricingManifest {
-  if (!value || typeof value !== "object") {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
     throw new Error("Model-rate manifest must be a JSON object.");
   }
 
@@ -77,14 +99,20 @@ export function normalizePricingManifest(value: unknown): PricingManifest {
     throw new Error("Model-rate manifest does not contain any valid model rows.");
   }
 
+  const sources = Array.isArray(candidate.sources)
+    ? candidate.sources
+        .map(validSource)
+        .filter((source): source is PricingManifest["sources"][number] => Boolean(source))
+    : [];
+
   return {
     schemaVersion: 1,
-    name: String(candidate.name || "TokenTrace model-rate manifest"),
-    effectiveFrom: String(candidate.effectiveFrom || new Date().toISOString()),
-    checkedAt: String(candidate.checkedAt || new Date().toISOString().slice(0, 10)),
-    currency: String(candidate.currency || "USD"),
-    unit: String(candidate.unit || "USD per 1M tokens"),
-    sources: Array.isArray(candidate.sources) ? candidate.sources : [],
+    name: nonEmptyString(candidate.name) ?? "TokenTrace model-rate manifest",
+    effectiveFrom: nonEmptyString(candidate.effectiveFrom) ?? new Date().toISOString(),
+    checkedAt: nonEmptyString(candidate.checkedAt) ?? new Date().toISOString().slice(0, 10),
+    currency: nonEmptyString(candidate.currency) ?? "USD",
+    unit: nonEmptyString(candidate.unit) ?? "USD per 1M tokens",
+    sources,
     models
   };
 }

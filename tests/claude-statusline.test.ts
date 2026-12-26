@@ -157,6 +157,15 @@ describe("Claude status line integration", () => {
     expect(line).toBe("TokenTrace | Opus | ctx 12% | cost Unknown | current 120 tokens | cache 0 | pricing repair");
   });
 
+  it("safely falls back when given null, undefined, or non-object status inputs", async () => {
+    const { buildClaudeStatusLine } = await loadStatusModule();
+    const expected = "TokenTrace | Claude | cost Unknown | no token usage yet | pricing repair";
+
+    for (const invalid of [null, undefined, 123, true, "foo", []]) {
+      await expect(buildClaudeStatusLine(invalid as never)).resolves.toBe(expected);
+    }
+  });
+
   it("prints Claude setup instructions without mutating user settings", async () => {
     const { claudeStatusLineSetupText } = await loadStatusModule();
     expect(claudeStatusLineSetupText()).toContain("\"statusLine\"");

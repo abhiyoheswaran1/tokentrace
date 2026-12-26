@@ -81,20 +81,16 @@ function parseIsoDate(value: string, label: string): number {
   return date.getTime();
 }
 
-function startOfTodayLocal(): number {
-  const now = new Date();
-  return new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-}
-
-function startOfTomorrowLocal(): number {
-  const now = new Date();
-  return new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1).getTime();
-}
-
 function presetToTimestamps(preset: StructuredQueryRangePreset): { from: number | null; to: number | null } {
   if (preset === "all") return { from: null, to: null };
-  const to = startOfTomorrowLocal();
-  if (preset === "today") return { from: startOfTodayLocal(), to };
+  const now = new Date();
+  const year = now.getFullYear();
+  const month = now.getMonth();
+  const date = now.getDate();
+  const to = new Date(year, month, date + 1).getTime();
+  if (preset === "today") {
+    return { from: new Date(year, month, date).getTime(), to };
+  }
   const days: Record<Exclude<StructuredQueryRangePreset, "today" | "all">, number> = {
     "7d": 7,
     "30d": 30,
@@ -103,7 +99,7 @@ function presetToTimestamps(preset: StructuredQueryRangePreset): { from: number 
   };
   const span = days[preset];
   return {
-    from: startOfTodayLocal() - (span - 1) * 24 * 60 * 60 * 1000,
+    from: new Date(year, month, date - (span - 1)).getTime(),
     to
   };
 }
@@ -181,6 +177,20 @@ function validateArgs(args: StructuredQueryArgs) {
     }
     if (args.topN < 1 || args.topN > 200) {
       throw new Error("topN must be between 1 and 200.");
+    }
+  }
+  if (args.range != null && (typeof args.range !== "object" || Array.isArray(args.range))) {
+    throw new Error("range must be an object.");
+  }
+  if (args.filters != null) {
+    if (typeof args.filters !== "object" || Array.isArray(args.filters)) {
+      throw new Error("filters must be an object.");
+    }
+    for (const key of ["model", "tool", "project"] as const) {
+      const value = args.filters[key];
+      if (value != null && typeof value !== "string") {
+        throw new Error(`filters.${key} must be a string.`);
+      }
     }
   }
 }
