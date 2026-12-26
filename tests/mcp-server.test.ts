@@ -3,6 +3,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { handleMcpMessage } from "@/src/lib/mcp-server";
 
 const tempDirs: string[] = [];
 
@@ -471,5 +472,201 @@ describe("TokenTrace MCP server", () => {
     expect(actionsResult.stderr).toBe("");
     const actionsPayload = JSON.parse(actionsResult.stdout);
     expect(actionsPayload.actions.some((entry: { command: string }) => entry.command === "scan")).toBe(true);
+  });
+
+  it("returns -32600 Invalid Request for null, array, and non-string method JSON-RPC payloads", async () => {
+    const nullRes = await handleMcpMessage(null as unknown as Parameters<typeof handleMcpMessage>[0]);
+    expect(nullRes).toMatchObject({ jsonrpc: "2.0", id: null, error: { code: -32600 } });
+
+    const arrayRes = await handleMcpMessage([] as unknown as Parameters<typeof handleMcpMessage>[0]);
+    expect(arrayRes).toMatchObject({ jsonrpc: "2.0", id: null, error: { code: -32600 } });
+
+    const badMethodRes = await handleMcpMessage({
+      jsonrpc: "2.0",
+      id: 7,
+      method: 123
+    } as unknown as Parameters<typeof handleMcpMessage>[0]);
+    expect(badMethodRes).toMatchObject({ jsonrpc: "2.0", id: 7, error: { code: -32600 } });
+
+    const missingMethodRes = await handleMcpMessage({
+      jsonrpc: "2.0",
+      id: 8
+    } as unknown as Parameters<typeof handleMcpMessage>[0]);
+    expect(missingMethodRes).toMatchObject({ jsonrpc: "2.0", id: 8, error: { code: -32600 } });
+  });
+
+  it("returns -32600 over stdio when receiving malformed JSON-RPC objects", async () => {
+    const home = await tempDir();
+    const result = runMcp([null, [], { jsonrpc: "2.0", id: 9, method: 42 }], {
+      TOKENTRACE_HOME: home,
+      TOKENTRACE_DB: path.join(home, "tokentrace.db"),
+      DATABASE_URL: `file:${path.join(home, "tokentrace.db")}`
+    });
+
+    expect(result.status).toBe(0);
+    expect(result.responses).toHaveLength(3);
+    for (const response of result.responses) {
+      expect(response.error.code).toBe(-32600);
+    }
+  });
+
+  it("rejects non-object tool arguments, missing names, invalid get_report flags, and wrong-typed params", async () => {
+    const cases: Array<{ name: unknown; arguments?: unknown; match: RegExp }> = [
+      { name: 123, arguments: {}, match: /params\.name/i },
+      { name: "get_status", arguments: ["not-an-object"], match: /plain object/i },
+      { name: "get_status", arguments: "bad", match: /plain object/i },
+      { name: "get_status", arguments: null, match: /plain object/i },
+      { name: "get_report", arguments: { format: "csv" }, match: /markdown.*json/i },
+      { name: "get_report", arguments: { since: "--list-saved" }, match: /'-'|since/i },
+      { name: "get_report", arguments: { since: "--saved foo" }, match: /'-'|since/i },
+      { name: "get_report", arguments: { since: "not-a-date" }, match: /last-scan|since/i },
+      { name: "get_report", arguments: { since: "2026-02-31" }, match: /valid YYYY-MM-DD/i },
+      { name: "get_anomalies", arguments: { window: "14" }, match: /integer/i },
+      { name: "get_anomalies", arguments: { window: 7.5 }, match: /integer/i },
+      { name: "get_anomalies", arguments: { metric: 123 }, match: /non-empty string/i },
+      { name: "query_usage", arguments: { groupBy: "model", metric: "cost", topN: "5" }, match: /integer/i },
+      { name: "query_usage", arguments: { groupBy: "model", metric: "cost", topN: 2.5 }, match: /integer/i },
+      { name: "query_usage", arguments: { groupBy: "model", metric: "cost", range: "7d" }, match: /plain object/i },
+      { name: "query_usage", arguments: { groupBy: "model", metric: "cost", filters: [] }, match: /plain object/i },
+      { name: "get_classifications", arguments: { minConfidence: Number.NaN }, match: /finite number/i },
+      { name: "get_classifications", arguments: { minConfidence: "0.5" }, match: /finite number/i },
+      { name: "get_evidence", arguments: { metric: 99 }, match: /non-empty string/i },
+      { name: "run_scan", arguments: { confirmLocalScan: true, folders: "fixtures/generic-jsonl" }, match: /array/i },
+      { name: "run_scan", arguments: { confirmLocalScan: true, force: "yes" }, match: /boolean/i }
+    ];
+
+    for (const testCase of cases) {
+      const response = await handleMcpMessage({
+        jsonrpc: "2.0",
+        id: 100,
+        method: "tools/call",
+        params: { name: testCase.name, arguments: testCase.arguments }
+      });
+      const result = (response as { result?: { isError?: boolean } }).result;
+      expect(result?.isError, `expected isError for ${JSON.stringify(testCase)}`).toBe(true);
+      const payload = parseToolPayload(response as { result: { content: Array<{ text: string }> } });
+      expect(payload.summary).toMatch(testCase.match);
+    }
+  });
+
+  it("blocks run_scan for /etc and symlink-escaped paths while allowing temp folders", async () => {
+    const allowedTemp = await tempDir();
+    const escapeLink = path.join(allowedTemp, "escape-to-etc");
+    await fs.symlink("/etc", escapeLink);
+    const danglingEscapeLink = path.join(allowedTemp, "escape-dangling");
+    await fs.symlink("/etc/tokentrace-does-not-exist", danglingEscapeLink);
+
+    for (const folder of ["/etc", escapeLink, danglingEscapeLink]) {
+      const response = await handleMcpMessage({
+        jsonrpc: "2.0",
+        id: 200,
+        method: "tools/call",
+        params: {
+          name: "run_scan",
+          arguments: { confirmLocalScan: true, folders: [folder] }
+        }
+      });
+      const result = (response as { result?: { isError?: boolean } }).result;
+      expect(result?.isError, `expected rejection for ${folder}`).toBe(true);
+      const payload = parseToolPayload(response as { result: { content: Array<{ text: string }> } });
+      expect(payload.summary).toMatch(/outside allowed directories/i);
+      expect(payload.summary).not.toContain("/etc");
+    }
+
+    const home = await tempDir();
+    const scanDir = path.join(allowedTemp, "allowed-logs");
+    await fs.mkdir(scanDir, { recursive: true });
+    await fs.writeFile(
+      path.join(scanDir, "usage.jsonl"),
+      `${JSON.stringify({ timestamp: "2026-06-01T12:00:00Z", model: "gpt-4o", input_tokens: 10, output_tokens: 5 })}\n`
+    );
+
+    const allowedResult = runMcp(
+      [
+        {
+          jsonrpc: "2.0",
+          id: 201,
+          method: "tools/call",
+          params: {
+            name: "run_scan",
+            arguments: { confirmLocalScan: true, folders: [scanDir] }
+          }
+        }
+      ],
+      {
+        TOKENTRACE_HOME: home,
+        TOKENTRACE_DB: path.join(home, "tokentrace.db"),
+        DATABASE_URL: `file:${path.join(home, "tokentrace.db")}`
+      }
+    );
+    expect(allowedResult.status).toBe(0);
+    expect(allowedResult.responses[0].result.isError).toBeUndefined();
+    const allowedPayload = parseToolPayload(allowedResult.responses[0]);
+    expect(allowedPayload.summary).toContain("Local scan completed");
+  });
+
+  it("sanitizes subprocess failures and resolves package metadata/bin outside repo cwd", async () => {
+    const otherCwd = await tempDir();
+    const blockedDbDir = path.join(otherCwd, "db-blocker");
+    await fs.writeFile(blockedDbDir, "not a directory");
+    const originalCwd = process.cwd();
+    const originalHome = process.env.TOKENTRACE_HOME;
+    const originalDb = process.env.TOKENTRACE_DB;
+    const originalUrl = process.env.DATABASE_URL;
+
+    process.chdir(otherCwd);
+    try {
+      const initRes = await handleMcpMessage({
+        jsonrpc: "2.0",
+        id: 300,
+        method: "initialize",
+        params: { protocolVersion: "2025-06-18" }
+      });
+      const version = (initRes as { result?: { serverInfo?: { version?: string } } }).result?.serverInfo?.version;
+      expect(version).toBeDefined();
+      expect(version).not.toBe("unknown");
+
+      const reportHome = path.join(otherCwd, "report-home");
+      process.env.TOKENTRACE_HOME = reportHome;
+      process.env.TOKENTRACE_DB = path.join(reportHome, "tokentrace.db");
+      process.env.DATABASE_URL = `file:${path.join(reportHome, "tokentrace.db")}`;
+
+      const reportRes = await handleMcpMessage({
+        jsonrpc: "2.0",
+        id: 301,
+        method: "tools/call",
+        params: { name: "get_report", arguments: { format: "json" } }
+      });
+      const reportResult = (reportRes as { result?: { isError?: boolean } }).result;
+      expect(reportResult?.isError).toBeUndefined();
+      const reportPayload = parseToolPayload(reportRes as { result: { content: Array<{ text: string }> } });
+      expect(reportPayload.data).toHaveProperty("digest");
+
+      process.env.TOKENTRACE_HOME = blockedDbDir;
+      process.env.TOKENTRACE_DB = path.join(blockedDbDir, "tokentrace.db");
+      process.env.DATABASE_URL = `file:${path.join(blockedDbDir, "tokentrace.db")}`;
+
+      const errorRes = await handleMcpMessage({
+        jsonrpc: "2.0",
+        id: 302,
+        method: "tools/call",
+        params: { name: "get_report", arguments: { format: "json" } }
+      });
+      const errorResult = (errorRes as { result?: { isError?: boolean } }).result;
+      expect(errorResult?.isError).toBe(true);
+      const errorPayload = parseToolPayload(errorRes as { result: { content: Array<{ text: string }> } });
+      expect(errorPayload.summary).not.toMatch(/\n\s+at\s+/);
+      expect(errorPayload.summary).not.toContain(otherCwd);
+      expect(errorPayload.summary).not.toContain(blockedDbDir);
+      expect(errorPayload.summary).toMatch(/failed with exit code|internal error/i);
+    } finally {
+      process.chdir(originalCwd);
+      if (originalHome === undefined) delete process.env.TOKENTRACE_HOME;
+      else process.env.TOKENTRACE_HOME = originalHome;
+      if (originalDb === undefined) delete process.env.TOKENTRACE_DB;
+      else process.env.TOKENTRACE_DB = originalDb;
+      if (originalUrl === undefined) delete process.env.DATABASE_URL;
+      else process.env.DATABASE_URL = originalUrl;
+    }
   });
 });

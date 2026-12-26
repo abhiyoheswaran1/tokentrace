@@ -1,6 +1,9 @@
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
+import fsPromises from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { agentGuide } from "@/src/lib/mcp/agent-guide";
 import { HumanConfirmationError, parseToolResponse, toolError, toolResult } from "@/src/lib/mcp/envelope";
 import { mcpTools } from "@/src/lib/mcp/tools";
@@ -22,9 +25,81 @@ type ToolCallParams = {
   arguments?: Record<string, unknown>;
 };
 
+class McpValidationError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "McpValidationError";
+  }
+}
+
+class McpToolError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "McpToolError";
+  }
+}
+
+const HOST_PATH_PATTERN = /(?:\/(?:Users|home|var|tmp|private|etc|root|opt|usr|lib|bin|proc|sys)\/|[A-Za-z]:\\)/;
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
+function sanitizeErrorMessage(message: string): string {
+  const firstLine = message.split(/\r?\n/, 1)[0]?.trim() ?? "";
+  if (
+    !firstLine ||
+    firstLine.includes("\t") ||
+    /\bat\s+[^\s(]+\s+\([^)]+:\d+:\d+\)/.test(firstLine) ||
+    /\bat\s+[^:\s]+:\d+:\d+/.test(firstLine) ||
+    /SQLITE_/i.test(firstLine) ||
+    /\b(?:ENOENT|EACCES|EPERM|EISDIR|ENOTDIR|ELOOP|MODULE_NOT_FOUND)\b/.test(firstLine) ||
+    HOST_PATH_PATTERN.test(firstLine)
+  ) {
+    return "TokenTrace MCP tool failed due to an internal error.";
+  }
+  return firstLine.length > 300 ? `${firstLine.slice(0, 297)}...` : firstLine;
+}
+
+function toSafeToolError(error: unknown) {
+  if (error instanceof HumanConfirmationError) {
+    return toolError(error);
+  }
+  if (error instanceof McpValidationError || error instanceof McpToolError) {
+    return toolError(new Error(sanitizeErrorMessage(error.message)));
+  }
+  return toolError(new Error("TokenTrace MCP tool failed due to an internal error."));
+}
+
+function runParser<T>(fn: () => T): T {
+  try {
+    return fn();
+  } catch (error) {
+    throw new McpValidationError(error instanceof Error ? error.message : String(error));
+  }
+}
+
+function resolvePackageRoot(): string {
+  const start = path.dirname(fileURLToPath(import.meta.url));
+  let current = start;
+  for (let depth = 0; depth < 5; depth += 1) {
+    const candidatePkg = path.join(current, "package.json");
+    const candidateBin = path.join(current, "bin", "tokentrace.js");
+    if (fs.existsSync(candidatePkg) && fs.existsSync(candidateBin)) {
+      return current;
+    }
+    const parent = path.dirname(current);
+    if (parent === current) break;
+    current = parent;
+  }
+  return process.cwd();
+}
+
 function packageVersion() {
   try {
-    const packageJson = JSON.parse(fs.readFileSync(path.join(process.cwd(), "package.json"), "utf8"));
+    const packageJson = JSON.parse(fs.readFileSync(path.join(resolvePackageRoot(), "package.json"), "utf8"));
     return typeof packageJson.version === "string" ? packageJson.version : "unknown";
   } catch {
     return "unknown";
@@ -52,65 +127,231 @@ export function jsonRpcError(id: JsonRpcId | undefined, code: number, message: s
 // so there is no shared lib function to call yet. Every other tool calls the
 // same src/lib functions the CLI runtime scripts call.
 function command(args: string[]) {
-  const bin = path.join(process.cwd(), "bin", "tokentrace.js");
+  const bin = path.join(resolvePackageRoot(), "bin", "tokentrace.js");
   const result = spawnSync(process.execPath, [bin, ...args], {
     cwd: process.cwd(),
-    env: process.env,
+    env: {
+      ...process.env,
+      BASEFRAME_NO_WORK_HINT: "1"
+    },
     encoding: "utf8",
     stdio: ["ignore", "pipe", "pipe"],
     timeout: 60_000,
     maxBuffer: 4 * 1024 * 1024
   });
 
-  if (result.error) throw result.error;
+  if (result.error) {
+    const code = (result.error as NodeJS.ErrnoException).code;
+    if (code === "ETIMEDOUT") {
+      throw new McpToolError("TokenTrace report command timed out.");
+    }
+    throw new McpToolError("Failed to execute TokenTrace report command.");
+  }
   if (result.status !== 0) {
-    const stderr = result.stderr.trim();
-    const stdout = result.stdout.trim();
-    throw new Error(stderr || stdout || `tokentrace ${args.join(" ")} exited with code ${result.status}`);
+    throw new McpToolError(`TokenTrace report command failed with exit code ${result.status ?? "unknown"}.`);
   }
   return result.stdout;
 }
 
-function stringArg(args: Record<string, unknown>, key: string) {
+function optionalStringArg(args: Record<string, unknown>, key: string, toolName: string): string | null {
   const value = args[key];
-  return typeof value === "string" && value.trim() ? value.trim() : null;
+  if (value === undefined) return null;
+  if (typeof value !== "string" || !value.trim()) {
+    throw new McpValidationError(`${toolName} ${key} must be a non-empty string.`);
+  }
+  return value.trim();
+}
+
+function requiredStringArg(args: Record<string, unknown>, key: string, toolName: string): string {
+  const value = args[key];
+  if (typeof value !== "string" || !value.trim()) {
+    throw new McpValidationError(`${toolName} requires a non-empty string ${key} argument.`);
+  }
+  return value.trim();
+}
+
+function optionalIntegerArg(args: Record<string, unknown>, key: string, toolName: string): number | null {
+  const value = args[key];
+  if (value === undefined) return null;
+  if (typeof value !== "number" || !Number.isInteger(value)) {
+    throw new McpValidationError(`${toolName} ${key} must be an integer.`);
+  }
+  return value;
+}
+
+function optionalFiniteNumberArg(args: Record<string, unknown>, key: string, toolName: string): number | null {
+  const value = args[key];
+  if (value === undefined) return null;
+  if (typeof value !== "number" || !Number.isFinite(value)) {
+    throw new McpValidationError(`${toolName} ${key} must be a finite number.`);
+  }
+  return value;
+}
+
+function validateReportFormat(value: unknown): "markdown" | "json" {
+  if (value === undefined) return "markdown";
+  if (value === "markdown" || value === "json") return value;
+  throw new McpValidationError('get_report format must be "markdown" or "json".');
+}
+
+function validateReportSince(value: unknown): string | null {
+  if (value === undefined) return null;
+  if (typeof value !== "string" || !value.trim()) {
+    throw new McpValidationError(
+      "get_report since must be a non-empty string (last-scan, yesterday, or YYYY-MM-DD)."
+    );
+  }
+  const trimmed = value.trim();
+  if (trimmed.startsWith("-")) {
+    throw new McpValidationError("get_report since must not start with '-'.");
+  }
+  const lower = trimmed.toLowerCase();
+  if (lower === "last-scan" || lower === "yesterday") {
+    return lower;
+  }
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+    const [year, month, day] = trimmed.split("-").map(Number);
+    if (year !== undefined && month !== undefined && day !== undefined) {
+      const parsed = new Date(year, month - 1, day);
+      if (
+        !Number.isNaN(parsed.getTime()) &&
+        parsed.getFullYear() === year &&
+        parsed.getMonth() === month - 1 &&
+        parsed.getDate() === day
+      ) {
+        return trimmed;
+      }
+    }
+  }
+  throw new McpValidationError(
+    "get_report since must be last-scan, yesterday, or a valid YYYY-MM-DD date."
+  );
 }
 
 function queryUsageArgs(args: Record<string, unknown>) {
   const cliArgs: string[] = ["query"];
-  const groupBy = stringArg(args, "groupBy");
-  const metric = stringArg(args, "metric");
-  if (!groupBy) throw new Error("query_usage requires a groupBy argument.");
-  if (!metric) throw new Error("query_usage requires a metric argument.");
+  const groupBy = requiredStringArg(args, "groupBy", "query_usage");
+  const metric = requiredStringArg(args, "metric", "query_usage");
   cliArgs.push("--group-by", groupBy, "--metric", metric);
 
-  const range = args.range && typeof args.range === "object" ? (args.range as Record<string, unknown>) : null;
-  if (range) {
-    const preset = stringArg(range, "preset");
-    const from = stringArg(range, "from");
-    const to = stringArg(range, "to");
+  if (args.range !== undefined) {
+    if (!isPlainObject(args.range)) {
+      throw new McpValidationError("query_usage range must be a plain object.");
+    }
+    const preset = optionalStringArg(args.range, "preset", "query_usage range");
+    const from = optionalStringArg(args.range, "from", "query_usage range");
+    const to = optionalStringArg(args.range, "to", "query_usage range");
     if (preset) cliArgs.push("--range", preset);
     if (from) cliArgs.push("--from", from);
     if (to) cliArgs.push("--to", to);
   }
 
-  const filters = args.filters && typeof args.filters === "object" ? (args.filters as Record<string, unknown>) : null;
-  if (filters) {
-    const model = stringArg(filters, "model");
-    const project = stringArg(filters, "project");
-    const tool = stringArg(filters, "tool");
+  if (args.filters !== undefined) {
+    if (!isPlainObject(args.filters)) {
+      throw new McpValidationError("query_usage filters must be a plain object.");
+    }
+    const model = optionalStringArg(args.filters, "model", "query_usage filters");
+    const project = optionalStringArg(args.filters, "project", "query_usage filters");
+    const tool = optionalStringArg(args.filters, "tool", "query_usage filters");
     if (model) cliArgs.push("--model", model);
     if (project) cliArgs.push("--project", project);
     if (tool) cliArgs.push("--tool", tool);
   }
 
-  if (typeof args.topN === "number" && Number.isInteger(args.topN)) {
-    cliArgs.push(`--top=${args.topN}`);
+  const topN = optionalIntegerArg(args, "topN", "query_usage");
+  if (topN !== null) {
+    cliArgs.push(`--top=${topN}`);
   }
-  const sort = stringArg(args, "sort");
+  const sort = optionalStringArg(args, "sort", "query_usage");
   if (sort) cliArgs.push(`--sort=${sort}`);
   cliArgs.push("--json");
   return cliArgs;
+}
+
+function isWithinRoot(target: string, root: string): boolean {
+  if (target === root) return true;
+  const rel = path.relative(root, target);
+  return rel !== "" && rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
+}
+
+async function realpathWithNearestAncestor(target: string, depth = 0): Promise<string> {
+  if (depth > 40) {
+    throw new McpValidationError("run_scan folder contains too many symbolic links.");
+  }
+  const resolved = path.resolve(target);
+  const trailing: string[] = [];
+  let current = resolved;
+
+  while (true) {
+    try {
+      const real = await fsPromises.realpath(current);
+      return trailing.length ? path.join(real, ...trailing.reverse()) : real;
+    } catch (error) {
+      const code = error && typeof error === "object" && "code" in error ? error.code : undefined;
+      if (code !== "ENOENT" && code !== "ENOTDIR") {
+        throw new McpValidationError("run_scan folder could not be resolved safely.");
+      }
+      try {
+        const stat = await fsPromises.lstat(current);
+        if (stat.isSymbolicLink()) {
+          const linkTarget = await fsPromises.readlink(current);
+          const resolvedLink = path.resolve(path.dirname(current), linkTarget);
+          const realLink = await realpathWithNearestAncestor(resolvedLink, depth + 1);
+          return trailing.length ? path.join(realLink, ...trailing.reverse()) : realLink;
+        }
+      } catch (linkError) {
+        if (linkError instanceof McpValidationError) throw linkError;
+      }
+      const parent = path.dirname(current);
+      if (parent === current) {
+        return resolved;
+      }
+      trailing.push(path.basename(current));
+      current = parent;
+    }
+  }
+}
+
+async function getAllowedScanRoots(): Promise<string[]> {
+  const { expandHome } = await import("@/src/ingestion/discovery");
+  let customFolders: string[] = [];
+  try {
+    const { getAppSettings } = await import("@/src/db/settings");
+    customFolders = getAppSettings().customFolders;
+  } catch {
+    customFolders = [];
+  }
+
+  const candidates = [
+    os.homedir(),
+    os.tmpdir(),
+    process.cwd(),
+    ...customFolders.map((folder) => expandHome(folder.trim()))
+  ].filter(Boolean);
+
+  const resolved = await Promise.all(
+    candidates.map((root) => realpathWithNearestAncestor(root).catch(() => null))
+  );
+  return Array.from(new Set(resolved.filter((root): root is string => Boolean(root))));
+}
+
+async function validateScanFolders(folders: string[]): Promise<string[]> {
+  if (!folders.length) return [];
+  const { expandHome } = await import("@/src/ingestion/discovery");
+  const roots = await getAllowedScanRoots();
+  const validated: string[] = [];
+
+  for (const folder of folders) {
+    const realTarget = await realpathWithNearestAncestor(expandHome(folder));
+    if (!roots.some((root) => isWithinRoot(realTarget, root))) {
+      throw new McpValidationError(
+        "run_scan folder is outside allowed directories (home, temp, current working directory, or configured custom folders)."
+      );
+    }
+    validated.push(realTarget);
+  }
+
+  return validated;
 }
 
 function scanOptions(args: Record<string, unknown>) {
@@ -119,24 +360,40 @@ function scanOptions(args: Record<string, unknown>) {
       "run_scan requires confirmLocalScan=true to acknowledge local file reads and local database writes."
     );
   }
+  if (args.force !== undefined && typeof args.force !== "boolean") {
+    throw new McpValidationError("run_scan force must be a boolean.");
+  }
 
   const folders: string[] = [];
-  if (Array.isArray(args.folders)) {
+  if (args.folders !== undefined) {
+    if (!Array.isArray(args.folders)) {
+      throw new McpValidationError("run_scan folders must be an array of non-empty strings.");
+    }
     for (const folder of args.folders) {
       if (typeof folder !== "string" || !folder.trim()) {
-        throw new Error("run_scan folders must be non-empty strings.");
+        throw new McpValidationError("run_scan folders must be non-empty strings.");
       }
-      folders.push(folder);
+      if (folder.includes("\0")) {
+        throw new McpValidationError("run_scan folders must not contain null bytes.");
+      }
+      folders.push(folder.trim());
     }
   }
   return { force: args.force === true, folders };
 }
 
 async function callTool(params: ToolCallParams) {
-  const args = params.arguments ?? {};
-
   try {
-    if (params.name === "get_agent_guide") {
+    if (typeof params.name !== "string" || !params.name.trim()) {
+      throw new McpValidationError("tools/call requires a non-empty string params.name.");
+    }
+    if (params.arguments !== undefined && !isPlainObject(params.arguments)) {
+      throw new McpValidationError("tools/call params.arguments must be a plain object.");
+    }
+    const toolName = params.name.trim();
+    const args = params.arguments ?? {};
+
+    if (toolName === "get_agent_guide") {
       return toolResult(agentGuide(), {
         summary: "Returned the recommended TokenTrace MCP operating loop for agents.",
         confidence: "high",
@@ -160,7 +417,7 @@ async function callTool(params: ToolCallParams) {
         requiresHumanConfirmation: false
       });
     }
-    if (params.name === "get_capabilities") {
+    if (toolName === "get_capabilities") {
       const { buildAgentDiscoveryManifest } = await import("@/src/lib/agent-discovery");
       return toolResult(buildAgentDiscoveryManifest({ version: packageVersion() }), {
         summary: "Returned the TokenTrace agent discovery manifest.",
@@ -179,7 +436,7 @@ async function callTool(params: ToolCallParams) {
         requiresHumanConfirmation: false
       });
     }
-    if (params.name === "get_status") {
+    if (toolName === "get_status") {
       const { getLiveStatusSnapshot } = await import("@/src/lib/live-status");
       return toolResult(getLiveStatusSnapshot({ sourceFile: null }), {
         summary: "Returned the current local TokenTrace status snapshot.",
@@ -198,7 +455,7 @@ async function callTool(params: ToolCallParams) {
         requiresHumanConfirmation: false
       });
     }
-    if (params.name === "get_preflight") {
+    if (toolName === "get_preflight") {
       const { buildPreflightReportSnapshot } = await import("@/src/lib/preflight");
       return toolResult(await buildPreflightReportSnapshot(), {
         summary: "Returned the local TokenTrace preflight decision for the next agent run.",
@@ -217,7 +474,7 @@ async function callTool(params: ToolCallParams) {
         requiresHumanConfirmation: false
       });
     }
-    if (params.name === "run_doctor") {
+    if (toolName === "run_doctor") {
       const { buildDoctorReportSnapshot } = await import("@/src/lib/doctor");
       return toolResult(await buildDoctorReportSnapshot(), {
         summary: "Returned Scan Health, parser trust, source coverage, and repair recommendations.",
@@ -236,14 +493,14 @@ async function callTool(params: ToolCallParams) {
         requiresHumanConfirmation: false
       });
     }
-    if (params.name === "get_evidence") {
-      const metric = stringArg(args, "metric");
+    if (toolName === "get_evidence") {
+      const metric = optionalStringArg(args, "metric", "get_evidence");
       const { evidenceMetrics, parseEvidenceMetric } = await import("@/src/lib/evidence/metrics");
       if (metric && !evidenceMetrics.includes(metric as (typeof evidenceMetrics)[number])) {
-        throw new Error(`Invalid evidence metric: ${metric}`);
+        throw new McpValidationError(`Invalid evidence metric: ${metric}`);
       }
       const { buildEvidenceReport } = await import("@/src/lib/evidence-trail");
-      return toolResult(buildEvidenceReport({ metric: parseEvidenceMetric(metric ?? undefined) }), {
+      return toolResult(buildEvidenceReport({ metric: runParser(() => parseEvidenceMetric(metric ?? undefined)) }), {
         summary: `Returned TokenTrace evidence${metric ? ` for ${metric}` : ""}.`,
         confidence: "high",
         nextActions: [
@@ -260,7 +517,7 @@ async function callTool(params: ToolCallParams) {
         requiresHumanConfirmation: false
       });
     }
-    if (params.name === "get_repair_queue") {
+    if (toolName === "get_repair_queue") {
       const { buildUnknownCostRepairReport } = await import("@/src/lib/unknown-cost-repair");
       return toolResult(buildUnknownCostRepairReport(), {
         summary: "Returned the unknown-cost repair queue.",
@@ -279,7 +536,7 @@ async function callTool(params: ToolCallParams) {
         requiresHumanConfirmation: false
       });
     }
-    if (params.name === "get_handoff") {
+    if (toolName === "get_handoff") {
       const { buildHandoffEnvelope } = await import("@/src/lib/handoff");
       return toolResult(buildHandoffEnvelope(), {
         summary: "Returned the tokentrace.handoff.v1 envelope for the next agent.",
@@ -298,9 +555,9 @@ async function callTool(params: ToolCallParams) {
         requiresHumanConfirmation: false
       });
     }
-    if (params.name === "get_report") {
-      const format = stringArg(args, "format") ?? "markdown";
-      const since = stringArg(args, "since");
+    if (toolName === "get_report") {
+      const format = validateReportFormat(args.format);
+      const since = validateReportSince(args.since);
       const cliArgs = ["report", format === "json" ? "--json" : "--markdown"];
       if (since) cliArgs.push("--since", since);
       const output = command(cliArgs);
@@ -308,9 +565,8 @@ async function callTool(params: ToolCallParams) {
       if (format === "json") {
         try {
           data = JSON.parse(output);
-        } catch (error) {
-          const detail = error instanceof Error ? error.message : String(error);
-          throw new Error(`tokentrace ${cliArgs.join(" ")} returned invalid JSON: ${detail}`);
+        } catch {
+          throw new McpToolError("TokenTrace report command returned invalid JSON.");
         }
       } else {
         data = { format: "markdown", report: output.trimEnd() };
@@ -332,10 +588,11 @@ async function callTool(params: ToolCallParams) {
         requiresHumanConfirmation: false
       });
     }
-    if (params.name === "run_scan") {
+    if (toolName === "run_scan") {
       const options = scanOptions(args);
+      const folders = await validateScanFolders(options.folders);
       const { executeScanRun } = await import("@/src/lib/scan-cli");
-      return toolResult(await executeScanRun({ ...options, surface: "mcp" }), {
+      return toolResult(await executeScanRun({ force: options.force, folders, surface: "mcp" }), {
         summary: "Local scan completed after explicit confirmation.",
         confidence: "high",
         nextActions: [
@@ -352,15 +609,16 @@ async function callTool(params: ToolCallParams) {
         requiresHumanConfirmation: false
       });
     }
-    if (params.name === "get_anomalies") {
+    if (toolName === "get_anomalies") {
       const cliArgs: string[] = [];
-      if (typeof args.window === "number" && Number.isInteger(args.window)) {
-        cliArgs.push(`--window=${args.window}`);
+      const windowValue = optionalIntegerArg(args, "window", "get_anomalies");
+      if (windowValue !== null) {
+        cliArgs.push(`--window=${windowValue}`);
       }
-      const metric = stringArg(args, "metric");
+      const metric = optionalStringArg(args, "metric", "get_anomalies");
       if (metric) cliArgs.push(`--metric=${metric}`);
       const { parseAnomaliesArgs } = await import("@/src/lib/anomalies-cli");
-      const options = parseAnomaliesArgs(cliArgs);
+      const options = runParser(() => parseAnomaliesArgs(cliArgs));
       const [{ getTrends }, { detectAnomalies, filterAnomalyReportByMetric }] = await Promise.all([
         import("@/src/lib/analytics/trends"),
         import("@/src/lib/anomaly-detection")
@@ -386,13 +644,13 @@ async function callTool(params: ToolCallParams) {
         requiresHumanConfirmation: false
       });
     }
-    if (params.name === "query_usage") {
+    if (toolName === "query_usage") {
       const cliArgs = queryUsageArgs(args);
       const [{ parseStructuredQueryArgs }, { runStructuredQuery }] = await Promise.all([
         import("@/src/lib/structured-query-cli"),
         import("@/src/lib/structured-query")
       ]);
-      const parsed = parseStructuredQueryArgs(cliArgs.slice(1));
+      const parsed = runParser(() => parseStructuredQueryArgs(cliArgs.slice(1)));
       return toolResult(runStructuredQuery(parsed.args), {
         summary: "Returned a structured local usage query result. No natural-language parsing happened server-side.",
         confidence: "high",
@@ -410,15 +668,16 @@ async function callTool(params: ToolCallParams) {
         requiresHumanConfirmation: false
       });
     }
-    if (params.name === "get_classifications") {
+    if (toolName === "get_classifications") {
       const cliArgs: string[] = [];
-      if (typeof args.minConfidence === "number" && Number.isFinite(args.minConfidence)) {
-        cliArgs.push(`--min-confidence=${args.minConfidence}`);
+      const minConfidence = optionalFiniteNumberArg(args, "minConfidence", "get_classifications");
+      if (minConfidence !== null) {
+        cliArgs.push(`--min-confidence=${minConfidence}`);
       }
       const { buildAutoClassifyResult, parseAutoClassifyArgs } = await import(
         "@/src/lib/unknown-cost-repair/auto-classify-cli"
       );
-      const options = parseAutoClassifyArgs(cliArgs);
+      const options = runParser(() => parseAutoClassifyArgs(cliArgs));
       const { buildUnknownCostRepairWorkbench } = await import("@/src/lib/unknown-cost-repair");
       const result = buildAutoClassifyResult(buildUnknownCostRepairWorkbench(), {
         minConfidence: options.minConfidence
@@ -440,14 +699,10 @@ async function callTool(params: ToolCallParams) {
         requiresHumanConfirmation: false
       });
     }
-    throw new Error(`Unknown TokenTrace MCP tool: ${params.name ?? "(missing name)"}`);
+    throw new McpValidationError(`Unknown TokenTrace MCP tool: ${toolName}`);
   } catch (error) {
-    return toolError(error);
+    return toSafeToolError(error);
   }
-}
-
-function asObject(value: unknown): Record<string, unknown> {
-  return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
 }
 
 function selfTestCheck(id: string, detail: string, fn: () => void | Promise<void>) {
@@ -537,10 +792,22 @@ export async function runMcpSelfTest() {
 }
 
 export async function handleMcpMessage(message: JsonRpcRequest) {
-  const id = message.id;
+  if (!isPlainObject(message)) {
+    return jsonRpcError(null, -32600, "Invalid JSON-RPC request: expected an object.");
+  }
+
+  const rawId = message.id;
+  const id: JsonRpcId | undefined =
+    rawId === undefined
+      ? undefined
+      : rawId === null || typeof rawId === "string" || (typeof rawId === "number" && Number.isFinite(rawId))
+        ? rawId
+        : null;
   const method = message.method;
 
-  if (!method) return jsonRpcError(id, -32600, "Invalid JSON-RPC request: missing method.");
+  if (typeof method !== "string" || !method.trim()) {
+    return jsonRpcError(id, -32600, "Invalid JSON-RPC request: method must be a non-empty string.");
+  }
 
   if (method.startsWith("notifications/")) return null;
 
@@ -566,7 +833,10 @@ export async function handleMcpMessage(message: JsonRpcRequest) {
   }
 
   if (method === "tools/call") {
-    return jsonRpcResponse(id, await callTool(asObject(message.params) as ToolCallParams));
+    return jsonRpcResponse(
+      id,
+      await callTool(isPlainObject(message.params) ? (message.params as ToolCallParams) : {})
+    );
   }
 
   return jsonRpcError(id, -32601, `Method not found: ${method}`);
