@@ -61,6 +61,13 @@ export function getPricingRows() {
     .all() as PricingRow[];
 }
 
+function assertNullablePrice(value: number | null, field: string) {
+  if (value == null) return;
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0) {
+    throw new Error(`${field} must be a non-negative finite number or null.`);
+  }
+}
+
 export function upsertPricing(input: {
   providerId: string;
   providerName?: string;
@@ -71,6 +78,11 @@ export function upsertPricing(input: {
   cacheWriteTokenPrice: number | null;
   currency: string;
 }): PricingUpsertResult {
+  assertNullablePrice(input.inputTokenPrice, "inputTokenPrice");
+  assertNullablePrice(input.outputTokenPrice, "outputTokenPrice");
+  assertNullablePrice(input.cachedInputTokenPrice, "cachedInputTokenPrice");
+  assertNullablePrice(input.cacheWriteTokenPrice, "cacheWriteTokenPrice");
+
   const beforeRepair = snapshotRepairWorkbench(buildUnknownCostRepairWorkbench());
   const providerName = input.providerName?.trim() || input.providerId;
   sqlite

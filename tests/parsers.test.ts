@@ -625,10 +625,25 @@ describe("model aliases", () => {
   it("maps dated Claude model names to pricing candidates", () => {
     expect(modelNameCandidates("claude-haiku-4-5-20251001")).toContain("claude-haiku-4-5");
     expect(modelNameCandidates("claude-3-5-haiku-20241022")).toContain("claude-haiku-3-5");
+    expect(modelNameCandidates("anthropic/claude-3-5-haiku-20241022")).toEqual(
+      expect.arrayContaining(["claude-3-5-haiku-20241022", "claude-haiku-3-5", "claude-haiku-3.5"])
+    );
+    expect(modelNameCandidates("openrouter/anthropic/claude-3-7-sonnet-20250219")).toEqual(
+      expect.arrayContaining([
+        "anthropic/claude-3-7-sonnet-20250219",
+        "claude-3-7-sonnet-20250219",
+        "claude-sonnet-3-7",
+        "claude-sonnet-3.7"
+      ])
+    );
+    expect(modelNameCandidates("claude-3-7-sonnet")).toEqual(
+      expect.arrayContaining(["claude-sonnet-3-7", "claude-sonnet-3.7"])
+    );
   });
 
   it("maps OpenAI snapshot and provider-prefixed model names to pricing candidates", () => {
     expect(modelNameCandidates("openai/gpt-4.1-2025-04-14")).toContain("gpt-4.1");
+    expect(modelNameCandidates("openrouter/openai/gpt-4.1-2025-04-14")).toContain("gpt-4.1");
     expect(modelNameCandidates("gpt-5.1-codex-20260110")).toContain("gpt-5.1-codex");
   });
 });
@@ -636,7 +651,12 @@ describe("model aliases", () => {
 describe("provider inference", () => {
   it("maps common model names to providers", () => {
     expect(inferProviderFromModel("o3")?.id).toBe("openai");
+    expect(inferProviderFromModel("openai/gpt-4.1-2025-04-14")?.id).toBe("openai");
+    expect(inferProviderFromModel("openrouter/openai/gpt-4.1-2025-04-14")?.id).toBe("openai");
     expect(inferProviderFromModel("gemini-2.5-pro")?.id).toBe("google");
+    expect(inferProviderFromModel("google/gemini-2.5-pro")?.id).toBe("google");
+    expect(inferProviderFromModel("vertex_ai/google/gemini-2.5-pro")?.id).toBe("google");
+    expect(inferProviderFromModel("bedrock/anthropic/claude-3-5-haiku-20241022")?.id).toBe("anthropic");
     expect(inferProviderFromModel("grok-4.3")?.id).toBe("xai");
     expect(inferProviderFromModel("deepseek-chat")?.id).toBe("deepseek");
     expect(inferProviderFromModel("mistral-large-3")?.id).toBe("mistral");

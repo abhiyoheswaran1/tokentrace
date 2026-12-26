@@ -372,6 +372,12 @@ export function importSessions(
                     tokenizerFamily: tokens.estimate.tokenizerFamily
                   }
                 : undefined,
+              ...(sourceCost != null
+                ? {
+                    sourceCost,
+                    costSource: "source-history"
+                  }
+                : {}),
               costStatus: cost.status,
               costExplanation: cost.explanation
             })

@@ -28,6 +28,13 @@ function addClaudeCandidates(name: string, candidates: string[]) {
   const strippedDate = lower.replace(/-\d{8}$/, "");
   if (strippedDate !== lower) candidates.push(strippedDate);
 
+  const undatedVersionFirst = strippedDate.match(/^(claude)-(\d+)-(\d+)-(opus|sonnet|haiku)$/);
+  if (undatedVersionFirst) {
+    const [, prefix, major, minor, family] = undatedVersionFirst;
+    candidates.push(`${prefix}-${family}-${major}-${minor}`);
+    candidates.push(`${prefix}-${family}-${major}.${minor}`);
+  }
+
   const familyHyphenVersion = strippedDate.match(/^(claude)-(opus|sonnet|haiku)-(\d+)-(\d+)$/);
   if (familyHyphenVersion) {
     const [, prefix, family, major, minor] = familyHyphenVersion;
@@ -36,8 +43,14 @@ function addClaudeCandidates(name: string, candidates: string[]) {
 }
 
 function addProviderPrefixCandidates(name: string, candidates: string[]) {
-  const withoutProvider = name.replace(/^[a-z0-9_.-]+\//i, "");
-  if (withoutProvider !== name) candidates.push(withoutProvider);
+  let current = name;
+  while (true) {
+    const withoutProvider = current.replace(/^[a-z0-9_.-]+\//i, "");
+    if (withoutProvider === current || !withoutProvider) break;
+    candidates.push(withoutProvider);
+    current = withoutProvider;
+  }
+  return current;
 }
 
 function addSnapshotDateCandidates(name: string, candidates: string[]) {
@@ -52,9 +65,12 @@ export function modelNameCandidates(modelName: string | null | undefined) {
   if (!trimmed) return ["unknown"];
 
   const candidates = [trimmed];
-  addProviderPrefixCandidates(trimmed, candidates);
+  const withoutProvider = addProviderPrefixCandidates(trimmed, candidates);
   addClaudeCandidates(trimmed, candidates);
-  addSnapshotDateCandidates(trimmed, candidates);
+  if (withoutProvider !== trimmed) {
+    addClaudeCandidates(withoutProvider, candidates);
+  }
+  addSnapshotDateCandidates(withoutProvider, candidates);
 
   return unique(candidates);
 }
