@@ -96,6 +96,9 @@ function scoreValue(value: number, window: number[], thresholds: AnomalyThreshol
   }
 
   const zScore = (MAD_TO_STDDEV * (value - baseline)) / mad;
+  if (!Number.isFinite(zScore)) {
+    return { severity: null, baseline, zScore: 0 };
+  }
   return { severity: severityForZ(zScore, thresholds), baseline, zScore };
 }
 
@@ -108,8 +111,17 @@ export function detectAnomalies(
   points: TrendPoint[],
   options: DetectAnomalyOptions = {}
 ): AnomalyReport {
-  const windowSize = options.windowSize ?? DEFAULT_WINDOW;
-  const minWindow = options.minWindow ?? DEFAULT_MIN_WINDOW;
+  const rawWindowSize = options.windowSize;
+  const windowSize =
+    typeof rawWindowSize === "number" && Number.isFinite(rawWindowSize) && rawWindowSize >= 1
+      ? Math.floor(rawWindowSize)
+      : DEFAULT_WINDOW;
+  const defaultMinWindow = Math.min(DEFAULT_MIN_WINDOW, windowSize);
+  const rawMinWindow = options.minWindow;
+  const minWindow =
+    typeof rawMinWindow === "number" && Number.isFinite(rawMinWindow) && rawMinWindow > 0
+      ? Math.max(1, Math.floor(rawMinWindow))
+      : defaultMinWindow;
   const thresholds = options.thresholds ?? DEFAULT_THRESHOLDS;
 
   const anomalies: Anomaly[] = [];
@@ -121,21 +133,26 @@ export function detectAnomalies(
     if (i - windowStart < minWindow) continue;
 
     for (const { metric, valueOf } of METRICS) {
+      const value = valueOf(point);
+      if (!Number.isFinite(value)) continue;
+
       const window: number[] = [];
       for (let j = windowStart; j < i; j += 1) {
         const sample = points[j];
         if (sample === undefined) continue;
-        window.push(valueOf(sample));
+        const sampleValue = valueOf(sample);
+        if (!Number.isFinite(sampleValue)) continue;
+        window.push(sampleValue);
       }
-      const nonZero = window.filter((value) => value > 0);
+      const nonZero = window.filter((entry) => entry > 0);
       if (nonZero.length < minWindow) continue;
 
-      const value = valueOf(point);
       const score = scoreValue(value, window, thresholds);
-      if (!score.severity) continue;
+      if (!score.severity || !Number.isFinite(score.zScore) || !Number.isFinite(score.baseline)) continue;
 
       const deviation = value - score.baseline;
-      const ratio = score.baseline > 0 ? value / score.baseline : null;
+      const rawRatio = score.baseline > 0 ? value / score.baseline : null;
+      const ratio = rawRatio !== null && Number.isFinite(rawRatio) ? rawRatio : null;
       anomalies.push({
         date: point.date,
         metric,
