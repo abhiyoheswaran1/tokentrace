@@ -41,6 +41,15 @@ export type EvidencePack = {
   records: Array<Record<string, unknown>>;
 };
 
+const EXCLUDED_FIELDS = [
+  "rawText",
+  "rawTextPreview",
+  "content",
+  "prompt",
+  "completion",
+  "message"
+] as const;
+
 export function buildEvidencePack(input: {
   scope: EvidencePackScope;
   generatedAt?: string;
@@ -65,12 +74,13 @@ export function buildEvidencePack(input: {
     redaction: {
       rawContentIncluded: false,
       rawContentPolicy: "excluded by default",
-      excludedFields: ["rawText", "rawTextPreview", "content", "prompt", "completion", "message"]
+      excludedFields: [...EXCLUDED_FIELDS]
     },
     records: input.records.map((record) => {
       const sanitized = { ...record };
-      delete sanitized.rawText;
-      delete sanitized.rawTextPreview;
+      for (const field of EXCLUDED_FIELDS) {
+        delete sanitized[field];
+      }
       return sanitized;
     })
   };

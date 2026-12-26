@@ -24,16 +24,32 @@ describe("evidence packs", () => {
           role: "assistant",
           model: "gpt-5.4",
           rawText: "do not export this private prompt",
-          rawTextPreview: "do not export this private prompt"
+          rawTextPreview: "do not export this private prompt",
+          content: "secret-content-value",
+          prompt: "secret-prompt-value",
+          completion: "secret-completion-value",
+          message: "secret-message-value"
         }
       ]
     });
 
     expect(pack.redaction).toMatchObject({
       rawContentIncluded: false,
-      rawContentPolicy: "excluded by default"
+      rawContentPolicy: "excluded by default",
+      excludedFields: ["rawText", "rawTextPreview", "content", "prompt", "completion", "message"]
     });
-    expect(JSON.stringify(pack)).not.toContain("private prompt");
+    const serialized = JSON.stringify(pack);
+    expect(serialized).not.toContain("private prompt");
+    expect(serialized).not.toContain("secret-content-value");
+    expect(serialized).not.toContain("secret-prompt-value");
+    expect(serialized).not.toContain("secret-completion-value");
+    expect(serialized).not.toContain("secret-message-value");
+    expect(pack.records[0]).not.toHaveProperty("rawText");
+    expect(pack.records[0]).not.toHaveProperty("rawTextPreview");
+    expect(pack.records[0]).not.toHaveProperty("content");
+    expect(pack.records[0]).not.toHaveProperty("prompt");
+    expect(pack.records[0]).not.toHaveProperty("completion");
+    expect(pack.records[0]).not.toHaveProperty("message");
     expect(pack.records[0]).toEqual({
       id: "interaction-1",
       role: "assistant",
