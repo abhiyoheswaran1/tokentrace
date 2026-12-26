@@ -144,4 +144,56 @@ describe("review queue", () => {
       })
     ]);
   });
+
+  it("selects the highest-token project even when input.projects is not pre-sorted", () => {
+    const queue = buildReviewQueue({
+      summary: {
+        totalTokens: 100_000,
+        totalCost: 100,
+        inputTokens: 40_000,
+        cachedTokens: 5_000,
+        unknownCostInteractions: 0
+      },
+      guardrails: {
+        monthLabel: "May 2026",
+        cost: { configured: false, used: 0, limit: null, percent: 0, remaining: null, status: "not-configured" },
+        tokens: { configured: false, used: 0, limit: null, percent: 0, remaining: null, status: "not-configured" }
+      },
+      unknownCosts: [],
+      sessions: [],
+      projects: [
+        {
+          id: "project-small",
+          project: "Small",
+          path: "/repo/small",
+          totalTokens: 15_000,
+          cost: 15,
+          sessions: 1,
+          interactions: 5,
+          outputInputRatio: 1,
+          lastUsedAt: 1
+        },
+        {
+          id: "project-dominant",
+          project: "Dominant",
+          path: "/repo/dominant",
+          totalTokens: 70_000,
+          cost: 70,
+          sessions: 3,
+          interactions: 20,
+          outputInputRatio: 1.1,
+          lastUsedAt: 2
+        }
+      ],
+      models: [],
+      tools: []
+    });
+
+    expect(queue).toContainEqual(
+      expect.objectContaining({
+        id: "review-project-project-dominant",
+        category: "project"
+      })
+    );
+  });
 });
