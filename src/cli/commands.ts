@@ -157,6 +157,10 @@ async function status(context: CliContext, args: readonly string[]): Promise<voi
 }
 
 async function statusLine(context: CliContext, args: readonly string[]): Promise<void> {
+  if (args[0] === "--help" || args[0] === "-h") {
+    await runNodeScript(context, "status", ["--help"], { env: process.env });
+    return;
+  }
   if (args[0] === "claude") {
     await runNodeScript(context, "status", ["statusline", "claude", ...args.slice(1)], { env: process.env });
     return;

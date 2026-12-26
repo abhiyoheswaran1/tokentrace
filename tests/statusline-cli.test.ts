@@ -85,6 +85,63 @@ describe("statusline CLI safety", () => {
     expect(result.stdout).toContain("\"command\": \"tokentrace statusline claude\"");
   });
 
+  it("prints help for statusline --help and -h without touching TOKENTRACE_HOME", async () => {
+    const blockedHome = await tempPath("not-a-directory");
+    await fs.writeFile(blockedHome, "blocked");
+
+    for (const flag of ["--help", "-h"]) {
+      const result = spawnSync(
+        process.execPath,
+        ["bin/tokentrace.js", "statusline", flag],
+        {
+          cwd: process.cwd(),
+          encoding: "utf8",
+          env: {
+            ...process.env,
+            TOKENTRACE_HOME: blockedHome,
+            TOKENTRACE_DB: path.join(blockedHome, "tokentrace.db"),
+            DATABASE_URL: `file:${path.join(blockedHome, "tokentrace.db")}`
+          }
+        }
+      );
+
+      expect(result.status, flag).toBe(0);
+      expect(result.stderr, flag).toBe("");
+      expect(result.stdout, flag).toContain("Usage:");
+      expect(result.stdout, flag).toContain("tokentrace statusline claude");
+    }
+  });
+
+  it("reports unavailable status input for empty, malformed, or non-object stdin JSON", async () => {
+    const blockedHome = await tempPath("not-a-directory");
+    await fs.writeFile(blockedHome, "blocked");
+
+    for (const stdin of ["", "{bad", "null", "123", "true", "\"foo\"", "[]"]) {
+      const result = spawnSync(
+        process.execPath,
+        ["bin/tokentrace.js", "statusline", "claude"],
+        {
+          cwd: process.cwd(),
+          encoding: "utf8",
+          input: stdin,
+          timeout: 25_000,
+          env: {
+            ...process.env,
+            TOKENTRACE_HOME: blockedHome,
+            TOKENTRACE_DB: path.join(blockedHome, "tokentrace.db"),
+            DATABASE_URL: `file:${path.join(blockedHome, "tokentrace.db")}`
+          }
+        }
+      );
+
+      expect(result.status, `stdin=${stdin}`).toBe(0);
+      expect(result.stderr, `stdin=${stdin}`).toBe("");
+      expect(result.stdout.trim(), `stdin=${stdin}`).toBe(
+        "TokenTrace | Claude | status input unavailable"
+      );
+    }
+  });
+
   it("prints help for statusline setup claude --help without touching TOKENTRACE_HOME", async () => {
     const blockedHome = await tempPath("not-a-directory");
     await fs.writeFile(blockedHome, "blocked");
