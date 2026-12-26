@@ -1,7 +1,8 @@
+import fs from "node:fs";
+import { createInterface } from "node:readline";
 import {
   asObject,
   firstString,
-  readFileText,
   readTextSample,
   safeJsonParse
 } from "./helpers";
@@ -32,6 +33,31 @@ function looksStructuredUsage(record: Record<string, unknown>) {
         record.cost_usd != null ||
         record.costUsd != null)
   );
+}
+
+async function readStructuredUsageRecords(filePath: string, warnings: string[]) {
+  const records: Record<string, unknown>[] = [];
+  const stream = fs.createReadStream(filePath, { encoding: "utf8" });
+  const lines = createInterface({ input: stream, crlfDelay: Infinity });
+  let lineNumber = 0;
+
+  for await (const line of lines) {
+    lineNumber += 1;
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    const object = asObject(safeJsonParse(trimmed));
+    if (!object) {
+      warnings.push(`Line ${lineNumber} is not a JSON object.`);
+      continue;
+    }
+    if (!looksStructuredUsage(object)) {
+      warnings.push(`Line ${lineNumber} is missing required structured usage fields.`);
+      continue;
+    }
+    records.push(object);
+  }
+
+  return records;
 }
 
 function providerFromRecords(records: Record<string, unknown>[]) {
@@ -67,16 +93,17 @@ export const structuredUsageLogAdapter: IngestionAdapter = {
     );
     return {
       detected: true,
-      confidence: hasExplicitType ? 0.96 : 0.88,
+      confidence: hasExplicitType ? 0.92 : 0.88,
       reason: "Line-delimited local usage records with sessions, model, usage, or cost fields."
     };
   },
   async parse(file: FileCandidate, context): Promise<AdapterParseResult> {
-    const records = parseJsonl(await readFileText(file.path)).filter(looksStructuredUsage);
+    const warnings: string[] = [];
+    const records = await readStructuredUsageRecords(file.path, warnings);
     if (!records.length) {
       return {
         sessions: [],
-        warnings: [],
+        warnings,
         errors: ["No structured usage records found."]
       };
     }
@@ -88,7 +115,7 @@ export const structuredUsageLogAdapter: IngestionAdapter = {
         tool: toolFromRecords(records),
         storeRawMessageContent: context.storeRawMessageContent
       }),
-      warnings: [],
+      warnings,
       errors: []
     };
   }

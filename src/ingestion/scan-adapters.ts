@@ -1,5 +1,5 @@
-import fs from "node:fs/promises";
-import { hashContent } from "@/src/lib/ids";
+import crypto from "node:crypto";
+import fs from "node:fs";
 import { adapters } from "@/src/ingestion/adapters";
 import { getCachedFileHash } from "@/src/ingestion/scan-files";
 import { getParserOverride } from "@/src/lib/parser-overrides";
@@ -13,10 +13,14 @@ export type AdapterSelection = {
 };
 
 export async function hashFile(file: FileCandidate): Promise<FileCandidate> {
-  const content = await fs.readFile(file.path);
+  const hash = crypto.createHash("sha256");
+  const stream = fs.createReadStream(file.path);
+  for await (const chunk of stream) {
+    hash.update(chunk);
+  }
   return {
     ...file,
-    hash: hashContent(content)
+    hash: hash.digest("hex")
   };
 }
 

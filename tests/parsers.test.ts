@@ -6,7 +6,7 @@ import { claudeCodeAdapter } from "@/src/ingestion/adapters/claude-code";
 import { codexCliAdapter } from "@/src/ingestion/adapters/codex-cli";
 import { genericJsonlAdapter } from "@/src/ingestion/adapters/generic-jsonl";
 import { genericLogAdapter } from "@/src/ingestion/adapters/generic-log";
-import { parseTimestamp } from "@/src/ingestion/adapters/helpers";
+import { fileLooksLikeJsonl, parseTimestamp } from "@/src/ingestion/adapters/helpers";
 import { modelNameCandidates } from "@/src/lib/model-aliases";
 import { inferProviderFromModel } from "@/src/lib/provider-inference";
 
@@ -566,6 +566,58 @@ describe("parser helpers", () => {
   it("treats numeric timestamp strings like numeric timestamps", () => {
     expect(parseTimestamp("1710000000")?.getTime()).toBe(1_710_000_000_000);
     expect(parseTimestamp("1710000000000")?.getTime()).toBe(1_710_000_000_000);
+  });
+
+  it("detects JSONL objects despite a malformed line and rejects primitives or multi-line JSON", () => {
+    expect(fileLooksLikeJsonl('{"a":1}\n{bad\n{"b":2}\n')).toBe(true);
+    expect(fileLooksLikeJsonl("42\n100\ntrue\n")).toBe(false);
+    expect(fileLooksLikeJsonl('[\n  {"a": 1}\n]\n')).toBe(false);
+    expect(fileLooksLikeJsonl('{\n  "a": 1,\n  "b": 2\n}\n')).toBe(false);
+  });
+
+  it("preserves valid records and warns when a .log JSONL file has a malformed second line", async () => {
+    const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "tokentrace-log-jsonl-malformed-"));
+    try {
+      const filePath = path.join(tempDir, "session.log");
+      await fs.writeFile(
+        filePath,
+        [
+          JSON.stringify({
+            type: "assistant",
+            model: "claude-sonnet-4-5-20250929",
+            usage: { input_tokens: 10, output_tokens: 20 }
+          }),
+          "{not-valid-json",
+          JSON.stringify({
+            type: "user",
+            role: "user",
+            content: "follow up"
+          })
+        ].join("\n") + "\n"
+      );
+      const stat = await fs.stat(filePath);
+      const file = {
+        path: filePath,
+        modifiedTime: stat.mtime,
+        sizeBytes: stat.size
+      };
+
+      const claudeParsed = await claudeCodeAdapter.parse(file, { storeRawMessageContent: false });
+      expect(claudeParsed.warnings).toContain("Line 2 is not a JSON object.");
+      expect(claudeParsed.sessions[0]?.interactions).toHaveLength(2);
+
+      const codexParsed = await codexCliAdapter.parse(file, { storeRawMessageContent: false });
+      expect(codexParsed.warnings).toContain("Line 2 is not a Codex CLI object.");
+      expect(codexParsed.sessions[0]?.interactions).toHaveLength(2);
+
+      const genericDetection = await genericJsonlAdapter.detect(file);
+      expect(genericDetection.detected).toBe(true);
+      const genericParsed = await genericJsonlAdapter.parse(file, { storeRawMessageContent: false });
+      expect(genericParsed.warnings).toContain("Line 2 is not a JSON object.");
+      expect(genericParsed.sessions[0]?.interactions).toHaveLength(2);
+    } finally {
+      await fs.rm(tempDir, { recursive: true, force: true });
+    }
   });
 });
 

@@ -4,6 +4,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { cursorChatAdapter } from "@/src/ingestion/adapters/cursor-chat";
 import { structuredUsageLogAdapter } from "@/src/ingestion/adapters/structured-usage-log";
+import { selectAdapter } from "@/src/ingestion/scan-adapters";
 import type { FileCandidate } from "@/src/ingestion/types";
 
 const tempDirs: string[] = [];
@@ -122,5 +123,100 @@ describe("0.12 native source adapters", () => {
       totalTokens: 125,
       tokenConfidence: "exact"
     });
+  });
+
+  it("warns on malformed JSONL lines and records missing session_id in structured usage logs", async () => {
+    const file = await tempFile(
+      "mixed-usage.jsonl",
+      [
+        JSON.stringify({
+          type: "ai.usage",
+          session_id: "team-session-1",
+          model: "gpt-5.4",
+          usage: { input_tokens: 10, output_tokens: 20 }
+        }),
+        "{not valid json",
+        JSON.stringify({ type: "ai.usage", usage: { input_tokens: 5, output_tokens: 5 } }),
+        JSON.stringify("just-a-string")
+      ].join("\n") + "\n"
+    );
+
+    const result = await structuredUsageLogAdapter.parse(file, { storeRawMessageContent: false });
+
+    expect(result.errors).toEqual([]);
+    expect(result.sessions).toHaveLength(1);
+    expect(result.sessions[0]!.interactions).toHaveLength(1);
+    expect(result.warnings).toEqual([
+      "Line 2 is not a JSON object.",
+      "Line 3 is missing required structured usage fields.",
+      "Line 4 is not a JSON object."
+    ]);
+  });
+
+  it("streams structured usage JSONL files larger than 25 MB", async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "tokentrace-structured-large-"));
+    tempDirs.push(dir);
+    const filePath = path.join(dir, "large-usage.jsonl");
+    await fs.writeFile(
+      filePath,
+      JSON.stringify({
+        type: "ai.usage",
+        session_id: "large-session-1",
+        model: "gpt-5.4",
+        usage: { input_tokens: 100, output_tokens: 50 }
+      }) + "\n"
+    );
+    await fs.truncate(filePath, 26 * 1024 * 1024);
+    const stat = await fs.stat(filePath);
+
+    const result = await structuredUsageLogAdapter.parse(
+      { path: filePath, modifiedTime: stat.mtime, sizeBytes: stat.size },
+      { storeRawMessageContent: false }
+    );
+
+    expect(result.errors).toEqual([]);
+    expect(result.sessions).toHaveLength(1);
+    expect(result.sessions[0]!.interactions[0]).toMatchObject({
+      modelName: "gpt-5.4",
+      inputTokens: 100,
+      outputTokens: 50,
+      totalTokens: 150
+    });
+  });
+
+  it("does not hijack Claude Code or Codex CLI path-matched transcripts with explicit usage type", async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "tokentrace-native-precedence-"));
+    tempDirs.push(dir);
+    const payload =
+      JSON.stringify({
+        type: "usage",
+        session_id: "native-session-1",
+        model: "gpt-5.4",
+        usage: { input_tokens: 10, output_tokens: 20 }
+      }) + "\n";
+
+    const claudePath = path.join(dir, ".claude", "projects", "-repo-app", "session.jsonl");
+    const codexPath = path.join(dir, ".codex", "sessions", "2026", "05", "19", "session.jsonl");
+    await fs.mkdir(path.dirname(claudePath), { recursive: true });
+    await fs.mkdir(path.dirname(codexPath), { recursive: true });
+    await fs.writeFile(claudePath, payload);
+    await fs.writeFile(codexPath, payload);
+
+    const claudeStat = await fs.stat(claudePath);
+    const codexStat = await fs.stat(codexPath);
+
+    const claudeChoice = await selectAdapter({
+      path: claudePath,
+      modifiedTime: claudeStat.mtime,
+      sizeBytes: claudeStat.size
+    });
+    const codexChoice = await selectAdapter({
+      path: codexPath,
+      modifiedTime: codexStat.mtime,
+      sizeBytes: codexStat.size
+    });
+
+    expect(claudeChoice.selected?.adapter.id).toBe("claude-code");
+    expect(codexChoice.selected?.adapter.id).toBe("codex-cli");
   });
 });

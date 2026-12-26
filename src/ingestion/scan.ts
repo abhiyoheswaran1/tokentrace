@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import path from "node:path";
 import { prepareCached } from "@/src/db/prepared";
 import { getAppSettings } from "@/src/db/settings";
@@ -41,7 +42,7 @@ export async function runScan(options: RunScanOptions = {}): Promise<RunScanResu
   const discovery = await discoverFilesWithIgnored(roots, settings.importProfiles);
   const candidates = discovery.candidates;
   const startedAt = new Date();
-  const scanRunId = stableId("scan", [startedAt.getTime(), roots.join("|")]);
+  const scanRunId = stableId("scan", [startedAt.getTime(), roots.join("|"), crypto.randomUUID()]);
   const beforeRepairSnapshot = snapshotRepairWorkbench(buildUnknownCostRepairWorkbench());
   const allWarnings: string[] = [];
   const allErrors: string[] = [];
@@ -83,8 +84,7 @@ export async function runScan(options: RunScanOptions = {}): Promise<RunScanResu
     const errors: string[] = [];
 
     try {
-      file = await hashFileWithCache(candidate);
-      const adapterChoice = await selectAdapter(file);
+      const adapterChoice = await selectAdapter(candidate);
       warnings.push(...adapterChoice.warnings);
 
       if (adapterChoice.excluded) {
@@ -102,6 +102,8 @@ export async function runScan(options: RunScanOptions = {}): Promise<RunScanResu
         appendFileMessages(candidate.path, warnings, errors, allWarnings, allErrors);
         continue;
       }
+
+      file = await hashFileWithCache(candidate);
 
       if (!adapterChoice.selected) {
         errors.push("No parser detected a compatible format.");
