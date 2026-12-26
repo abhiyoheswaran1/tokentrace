@@ -1,4 +1,4 @@
-import { getAnalyticsData, getScanTrustData, type DebugScanFile } from "@/src/lib/analytics";
+import { getAnalyticsData, getScanTrustData, type AnalyticsData, type DebugScanFile } from "@/src/lib/analytics";
 import {
   buildSavedReportDefinitions,
   renderSavedReport,
@@ -29,10 +29,10 @@ type ResolvedReportScope = {
 };
 
 export function generateReport(definitionId: string, options: GenerateReportOptions): GenerateReportResult {
-  const scope = options.scope ? resolveReportScope(options.scope) : null;
   const definition = buildSavedReportDefinitions().find((item) => item.id === definitionId);
   if (!definition) return { ok: false, reason: "unknown-type" };
   if (!definition.formats.includes(options.format)) return { ok: false, reason: "unsupported-format" };
+  const scope = options.scope?.since != null ? resolveReportScope(options.scope) : null;
   const content = renderSavedReport({
     definitionId,
     format: options.format,
@@ -50,6 +50,15 @@ function resolveReportScope(scope: ReportScope): ResolvedReportScope {
   return { since, scanFiles: trust.scanFiles };
 }
 
+function guardrailStatusRows(usageGuardrails: AnalyticsData["usageGuardrails"]): SavedReportRow[] {
+  return [
+    { label: "Cost guardrail", value: usageGuardrails.cost.status, detail: `${usageGuardrails.cost.used.toFixed(2)} used` },
+    { label: "Token guardrail", value: usageGuardrails.tokens.status, detail: `${usageGuardrails.tokens.used.toLocaleString()} tokens used` },
+    { label: "Scoped guardrails", value: usageGuardrails.scoped.length.toLocaleString(), detail: "Project/model/tool limits" },
+    { label: "Anomalies", value: usageGuardrails.anomalies.length.toLocaleString(), detail: "Warning or exceeded scoped guardrails" }
+  ];
+}
+
 function dashboardReportRows(definitionId: string): SavedReportRow[] {
   const analytics = getAnalyticsData();
   const trust = getScanTrustData();
@@ -63,12 +72,7 @@ function dashboardReportRows(definitionId: string): SavedReportRow[] {
     ];
   }
   if (definitionId === "guardrail-status") {
-    return [
-      { label: "Cost guardrail", value: analytics.usageGuardrails.cost.status, detail: `${analytics.usageGuardrails.cost.used.toFixed(2)} used` },
-      { label: "Token guardrail", value: analytics.usageGuardrails.tokens.status, detail: `${analytics.usageGuardrails.tokens.used.toLocaleString()} tokens used` },
-      { label: "Scoped guardrails", value: analytics.usageGuardrails.scoped.length.toLocaleString(), detail: "Project/model/tool limits" },
-      { label: "Anomalies", value: analytics.usageGuardrails.anomalies.length.toLocaleString(), detail: "Warning or exceeded scoped guardrails" }
-    ];
+    return guardrailStatusRows(analytics.usageGuardrails);
   }
   return [
     { label: "Tokens", value: analytics.summary.totalTokens.toLocaleString(), detail: "Selected local data" },
@@ -88,6 +92,10 @@ function scopedReportRows(definitionId: string, scope: ResolvedReportScope): Sav
       { label: "Fallback files", value: coverage.fallbackFiles.toLocaleString(), detail: "Low-confidence parser fallback" },
       { label: "Imported records", value: coverage.importedRecords.toLocaleString(), detail: "Records imported from scan files" }
     ];
+  }
+  if (definitionId === "guardrail-status") {
+    const analytics = getAnalyticsData(scope.since.filters);
+    return guardrailStatusRows(analytics.usageGuardrails);
   }
   const summary = getAnalyticsData(scope.since.filters).summary;
   return [

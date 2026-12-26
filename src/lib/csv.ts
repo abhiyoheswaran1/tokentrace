@@ -1,7 +1,12 @@
 function escapeCsv(value: unknown) {
   if (value == null) return "";
-  const text =
+  const raw =
     typeof value === "object" ? JSON.stringify(value) : String(value);
+  const text =
+    typeof value !== "number" &&
+    (/^[=+\-@\t\r]/.test(raw) || /^[ \t\r\n]*[=+\-@]/.test(raw))
+      ? `'${raw}`
+      : raw;
   if (!/[",\n\r]/.test(text)) return text;
   return `"${text.replace(/"/g, '""')}"`;
 }

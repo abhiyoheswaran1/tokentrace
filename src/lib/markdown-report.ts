@@ -26,6 +26,12 @@ export type MarkdownReportInput = {
   };
 };
 
+function escapeMarkdownInline(value: string) {
+  return value
+    .replace(/[\r\n]+/g, " ")
+    .replace(/[\\`*_[\]()<>#|]/g, "\\$&");
+}
+
 function list(items: string[]) {
   return items.map((item) => `- ${item}`).join("\n");
 }
@@ -33,27 +39,27 @@ function list(items: string[]) {
 export function renderMarkdownReport(input: MarkdownReportInput) {
   const expensive =
     input.postSessionReview.expensiveSessionTitles.length > 0
-      ? input.postSessionReview.expensiveSessionTitles.join(", ")
+      ? input.postSessionReview.expensiveSessionTitles.map(escapeMarkdownInline).join(", ")
       : "None";
 
   return [
-    `# ${input.title}`,
+    `# ${escapeMarkdownInline(input.title)}`,
     "",
-    `Generated: ${input.generatedAt}`,
-    `Scope: ${input.scopeLabel}`,
+    `Generated: ${escapeMarkdownInline(input.generatedAt)}`,
+    `Scope: ${escapeMarkdownInline(input.scopeLabel)}`,
     "",
     "## Usage Digest",
     list([
       `Tokens: ${formatTokens(input.digest.totalTokens)}`,
       `Cost: ${formatCurrency(input.digest.totalCost)}`,
       `Unknown cost interactions: ${input.digest.unknownCostInteractions.toLocaleString()}`,
-      `Top review: ${input.digest.topReviewTitle}`,
-      `Top project: ${input.digest.topProjectName}`
+      `Top review: ${escapeMarkdownInline(input.digest.topReviewTitle)}`,
+      `Top project: ${escapeMarkdownInline(input.digest.topProjectName)}`
     ]),
     "",
     "## Post-Session Review",
     list([
-      input.postSessionReview.headline,
+      escapeMarkdownInline(input.postSessionReview.headline),
       `Parser warnings: ${input.postSessionReview.parserWarnings.toLocaleString()}`,
       `Unknown cost interactions: ${input.postSessionReview.unknownCostInteractions.toLocaleString()}`,
       `Expensive sessions: ${expensive}`
@@ -61,7 +67,7 @@ export function renderMarkdownReport(input: MarkdownReportInput) {
     "",
     "## Accounting",
     list([
-      `Status: ${input.accounting.status}`,
+      `Status: ${escapeMarkdownInline(input.accounting.status)}`,
       `Processed tokens: ${formatTokens(input.accounting.processedTokens)}`,
       `Non-cache tokens: ${formatTokens(input.accounting.nonCacheTokens)}`,
       `Cached tokens: ${formatTokens(input.accounting.cachedTokens)}`,
