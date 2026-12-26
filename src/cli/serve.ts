@@ -74,15 +74,13 @@ export function assertHostnameAllowed(
 
 export function parseServeOptions(
   args: readonly string[],
-  env: NodeJS.ProcessEnv = process.env
+  env: Record<string, string | undefined> = process.env
 ): ServeOptions {
+  const envPort = env.TOKENTRACE_PORT || env.PORT;
   const options: ServeOptions = {
     help: false,
-    hostname: env.TOKENTRACE_HOSTNAME ?? "127.0.0.1",
-    port:
-      env.TOKENTRACE_PORT || env.PORT
-        ? parsePort(env.TOKENTRACE_PORT ?? env.PORT)
-        : null,
+    hostname: env.TOKENTRACE_HOSTNAME || "127.0.0.1",
+    port: envPort ? parsePort(envPort) : null,
     openBrowser: env.TOKENTRACE_NO_OPEN !== "1" && env.CI !== "true"
   };
 
@@ -116,9 +114,17 @@ export function parseServeOptions(
   return options;
 }
 
-async function waitForServer(url: string, child: ChildProcess): Promise<void> {
+async function waitForServer(
+  url: string,
+  child: ChildProcess,
+  getError?: () => Error | null
+): Promise<void> {
   const deadline = Date.now() + 30_000;
   while (Date.now() < deadline) {
+    const spawnError = getError?.();
+    if (spawnError) {
+      throw spawnError;
+    }
     if (child.exitCode != null) {
       throw new Error(`TokenTrace server exited with code ${child.exitCode}`);
     }
@@ -217,13 +223,39 @@ export async function serve(context: CliContext, args: readonly string[] = []): 
       }
     );
 
+    let childError: Error | null = null;
+    let childExited = false;
+    let childExitCode: number | null = null;
+    let handleRuntimeExit = false;
+
+    const spawnedChild = child;
+    spawnedChild.on("error", (error) => {
+      childError = error;
+      if (handleRuntimeExit) {
+        console.error(formatServeError(error, { hostname: bindHost, port }));
+        process.exit(1);
+      }
+    });
+    spawnedChild.on("exit", (code) => {
+      childExited = true;
+      childExitCode = code;
+      if (handleRuntimeExit) {
+        process.exit(code ?? 0);
+      }
+    });
+
     const stop = () => {
       if (child && !child.killed) child.kill("SIGINT");
     };
     process.on("SIGINT", stop);
     process.on("SIGTERM", stop);
 
-    await waitForServer(url, child);
+    await waitForServer(url, spawnedChild, () => childError);
+    handleRuntimeExit = true;
+    if (childError) throw childError;
+    if (childExited) {
+      throw new Error(`TokenTrace server exited with code ${childExitCode ?? 1}`);
+    }
     startupProgress("Dashboard ready", url);
     if (options.openBrowser) {
       await open(url).catch(() => {
@@ -237,6 +269,4 @@ export async function serve(context: CliContext, args: readonly string[] = []): 
     if (child && !child.killed) child.kill("SIGINT");
     process.exit(1);
   }
-
-  child.on("exit", (code) => process.exit(code ?? 0));
 }

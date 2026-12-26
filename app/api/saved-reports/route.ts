@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { readJsonObject } from "@/src/lib/api-json";
 import { createSavedReport, listSavedReports } from "@/src/lib/saved-reports-store";
 
 export const dynamic = "force-dynamic";
@@ -8,12 +9,11 @@ export async function GET() {
 }
 
 export async function POST(request: Request) {
-  let body: Record<string, unknown>;
-  try {
-    body = (await request.json()) as Record<string, unknown>;
-  } catch {
-    return NextResponse.json({ error: "Request body must be JSON." }, { status: 400 });
+  const parsed = await readJsonObject(request);
+  if (!parsed.ok) {
+    return NextResponse.json({ error: parsed.error }, { status: 400 });
   }
+  const body = parsed.body;
 
   const name = typeof body.name === "string" ? body.name : "";
   const viewType = typeof body.viewType === "string" ? body.viewType : "";

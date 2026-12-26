@@ -2,13 +2,14 @@ import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { evaluateRequestGuard } from "@/src/lib/request-guard";
 
-// Guard every API route. The dashboard is unauthenticated, so this perimeter
-// check (loopback Host allowlist + same-origin write enforcement) is what keeps
-// a malicious web page or a DNS-rebinding attacker from reading local AI usage
-// data, previewing arbitrary files, or wiping the database from the user's
-// browser. See src/lib/request-guard.ts for the rationale.
+// Guard every page and API route (excluding static assets). The dashboard is
+// unauthenticated, so this perimeter check (loopback Host allowlist +
+// same-origin write enforcement) is what keeps a malicious web page or a
+// DNS-rebinding attacker from reading local AI usage data, previewing
+// arbitrary files, or wiping the database from the user's browser. See
+// src/lib/request-guard.ts for the rationale.
 export const config = {
-  matcher: "/api/:path*"
+  matcher: "/((?!_next/static|_next/image|favicon.ico|icon.svg).*)"
 };
 
 export function middleware(request: NextRequest) {

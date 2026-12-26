@@ -96,4 +96,20 @@ describe("/api/saved-reports", () => {
     );
     expect(response.status).toBe(404);
   });
+
+  it("POST returns 400 for non-object or malformed JSON bodies", async () => {
+    const { list } = await load();
+
+    for (const raw of ["null", '"string"', "[]", "{bad"]) {
+      const response = await list.POST(
+        new Request("http://localhost/api/saved-reports", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: raw
+        })
+      );
+      expect(response.status, raw).toBe(400);
+      expect((await response.json()).error).toMatch(/request body/i);
+    }
+  });
 });
