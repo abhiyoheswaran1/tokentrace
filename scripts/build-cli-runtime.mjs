@@ -38,6 +38,7 @@ const entryPoints = {
   evidence: "scripts/evidence.ts",
   insights: "scripts/insights.ts",
   mcp: "scripts/mcp.ts",
+  preflight: "scripts/preflight.ts",
   "pricing-refresh": "scripts/pricing-refresh.ts",
   query: "scripts/query.ts",
   report: "scripts/report.ts",

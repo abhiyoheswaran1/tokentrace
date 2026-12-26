@@ -1,9 +1,6 @@
 import Database from "better-sqlite3";
 
 const ddl = `
-PRAGMA journal_mode = WAL;
-PRAGMA foreign_keys = ON;
-
 CREATE TABLE IF NOT EXISTS providers (
   id TEXT PRIMARY KEY,
   name TEXT NOT NULL,
@@ -214,100 +211,116 @@ CREATE INDEX IF NOT EXISTS model_aliases_priced_model_idx
 `;
 
 export function applyMigrations(sqlite: Database.Database) {
-  sqlite.exec(ddl);
+  const currentJournalMode = String(sqlite.pragma("journal_mode", { simple: true })).toLowerCase();
+  if (currentJournalMode !== "wal") {
+    sqlite.pragma("journal_mode = WAL");
+  }
+  sqlite.pragma("foreign_keys = ON");
 
-  const interactionColumns = sqlite.prepare("PRAGMA table_info(interactions)").all() as Array<{
-    name: string;
-  }>;
-  if (!interactionColumns.some((column) => column.name === "token_confidence")) {
-    try {
-      sqlite.exec("ALTER TABLE interactions ADD COLUMN token_confidence TEXT NOT NULL DEFAULT 'unknown'");
-    } catch (error) {
-      if (
-        !(error instanceof Error) ||
-        !error.message.toLowerCase().includes("duplicate column")
-      ) {
-        throw error;
+  const runMigrations = sqlite.transaction(() => {
+    sqlite.exec(ddl);
+
+    const interactionColumns = sqlite.prepare("PRAGMA table_info(interactions)").all() as Array<{
+      name: string;
+    }>;
+    if (!interactionColumns.some((column) => column.name === "token_confidence")) {
+      try {
+        sqlite.exec("ALTER TABLE interactions ADD COLUMN token_confidence TEXT NOT NULL DEFAULT 'unknown'");
+      } catch (error) {
+        if (
+          !(error instanceof Error) ||
+          !error.message.toLowerCase().includes("duplicate column")
+        ) {
+          throw error;
+        }
       }
     }
-  }
 
-  const modelColumns = sqlite.prepare("PRAGMA table_info(models)").all() as Array<{ name: string }>;
-  if (!modelColumns.some((column) => column.name === "cache_write_token_price")) {
-    try {
-      sqlite.exec("ALTER TABLE models ADD COLUMN cache_write_token_price REAL");
-    } catch (error) {
-      if (
-        !(error instanceof Error) ||
-        !error.message.toLowerCase().includes("duplicate column")
-      ) {
-        throw error;
+    const modelColumns = sqlite.prepare("PRAGMA table_info(models)").all() as Array<{ name: string }>;
+    if (!modelColumns.some((column) => column.name === "cache_write_token_price")) {
+      try {
+        sqlite.exec("ALTER TABLE models ADD COLUMN cache_write_token_price REAL");
+      } catch (error) {
+        if (
+          !(error instanceof Error) ||
+          !error.message.toLowerCase().includes("duplicate column")
+        ) {
+          throw error;
+        }
       }
     }
-  }
 
-  const reviewColumns = sqlite.prepare("PRAGMA table_info(unknown_cost_reviews)").all() as Array<{
-    name: string;
-  }>;
-  const reviewColumnNames = new Set(reviewColumns.map((column) => column.name));
-  const addReviewColumn = (name: string, definition: string) => {
-    if (reviewColumnNames.has(name)) return;
-    try {
-      sqlite.exec(`ALTER TABLE unknown_cost_reviews ADD COLUMN ${definition}`);
-      reviewColumnNames.add(name);
-    } catch (error) {
-      if (
-        !(error instanceof Error) ||
-        !error.message.toLowerCase().includes("duplicate column")
-      ) {
-        throw error;
+    const reviewColumns = sqlite.prepare("PRAGMA table_info(unknown_cost_reviews)").all() as Array<{
+      name: string;
+    }>;
+    const reviewColumnNames = new Set(reviewColumns.map((column) => column.name));
+    const addReviewColumn = (name: string, definition: string) => {
+      if (reviewColumnNames.has(name)) return;
+      try {
+        sqlite.exec(`ALTER TABLE unknown_cost_reviews ADD COLUMN ${definition}`);
+        reviewColumnNames.add(name);
+      } catch (error) {
+        if (
+          !(error instanceof Error) ||
+          !error.message.toLowerCase().includes("duplicate column")
+        ) {
+          throw error;
+        }
       }
+    };
+
+    addReviewColumn("source_file", "source_file TEXT NOT NULL DEFAULT ''");
+    addReviewColumn("model", "model TEXT NOT NULL DEFAULT ''");
+    addReviewColumn("cause", "cause TEXT NOT NULL DEFAULT ''");
+    addReviewColumn("status", "status TEXT NOT NULL DEFAULT 'unresolved'");
+    addReviewColumn("notes", "notes TEXT NOT NULL DEFAULT ''");
+    addReviewColumn("created_at", "created_at INTEGER NOT NULL DEFAULT 0");
+    addReviewColumn("updated_at", "updated_at INTEGER NOT NULL DEFAULT 0");
+
+    const upgradedReviewColumns = sqlite.prepare("PRAGMA table_info(unknown_cost_reviews)").all() as Array<{
+      name: string;
+    }>;
+    const upgradedReviewColumnNames = new Set(upgradedReviewColumns.map((column) => column.name));
+    if (upgradedReviewColumnNames.has("state")) {
+      sqlite.exec(`
+        UPDATE unknown_cost_reviews SET status = state WHERE status = 'unresolved' AND state <> '';
+        UPDATE unknown_cost_reviews SET state = '' WHERE state <> '';
+      `);
     }
-  };
+    if (upgradedReviewColumnNames.has("note")) {
+      sqlite.exec(`
+        UPDATE unknown_cost_reviews SET notes = note WHERE notes = '' AND note <> '';
+        UPDATE unknown_cost_reviews SET note = '' WHERE note <> '';
+      `);
+    }
+    sqlite.exec(`
+      UPDATE unknown_cost_reviews
+      SET cause = substr(key, 1, instr(key, ':') - 1)
+      WHERE cause = '' AND instr(key, ':') > 0;
 
-  addReviewColumn("source_file", "source_file TEXT NOT NULL DEFAULT ''");
-  addReviewColumn("model", "model TEXT NOT NULL DEFAULT ''");
-  addReviewColumn("cause", "cause TEXT NOT NULL DEFAULT ''");
-  addReviewColumn("status", "status TEXT NOT NULL DEFAULT 'unresolved'");
-  addReviewColumn("notes", "notes TEXT NOT NULL DEFAULT ''");
-  addReviewColumn("created_at", "created_at INTEGER NOT NULL DEFAULT 0");
-  addReviewColumn("updated_at", "updated_at INTEGER NOT NULL DEFAULT 0");
+      UPDATE unknown_cost_reviews
+      SET created_at = updated_at
+      WHERE created_at = 0 AND updated_at > 0;
 
-  const upgradedReviewColumns = sqlite.prepare("PRAGMA table_info(unknown_cost_reviews)").all() as Array<{
-    name: string;
-  }>;
-  const upgradedReviewColumnNames = new Set(upgradedReviewColumns.map((column) => column.name));
-  if (upgradedReviewColumnNames.has("state")) {
-    sqlite.exec("UPDATE unknown_cost_reviews SET status = state WHERE status = 'unresolved' AND state <> ''");
-  }
-  if (upgradedReviewColumnNames.has("note")) {
-    sqlite.exec("UPDATE unknown_cost_reviews SET notes = note WHERE notes = '' AND note <> ''");
-  }
-  sqlite.exec(`
-    UPDATE unknown_cost_reviews
-    SET cause = substr(key, 1, instr(key, ':') - 1)
-    WHERE cause = '' AND instr(key, ':') > 0;
+      UPDATE unknown_cost_reviews
+      SET created_at = unixepoch() * 1000
+      WHERE created_at = 0;
 
-    UPDATE unknown_cost_reviews
-    SET created_at = updated_at
-    WHERE created_at = 0 AND updated_at > 0;
+      UPDATE unknown_cost_reviews
+      SET updated_at = created_at
+      WHERE updated_at = 0;
+    `);
 
-    UPDATE unknown_cost_reviews
-    SET created_at = unixepoch() * 1000
-    WHERE created_at = 0;
+    const repairRows = sqlite.prepare("SELECT key, model FROM unknown_cost_reviews WHERE model = ''").all() as Array<{
+      key: string;
+      model: string;
+    }>;
+    const updateModel = sqlite.prepare("UPDATE unknown_cost_reviews SET model = ? WHERE key = ?");
+    for (const row of repairRows) {
+      const model = row.key.split(":").at(-1) ?? "";
+      updateModel.run(model, row.key);
+    }
+  });
 
-    UPDATE unknown_cost_reviews
-    SET updated_at = created_at
-    WHERE updated_at = 0;
-  `);
-
-  const repairRows = sqlite.prepare("SELECT key, model FROM unknown_cost_reviews WHERE model = ''").all() as Array<{
-    key: string;
-    model: string;
-  }>;
-  const updateModel = sqlite.prepare("UPDATE unknown_cost_reviews SET model = ? WHERE key = ?");
-  for (const row of repairRows) {
-    const model = row.key.split(":").at(-1) ?? "";
-    updateModel.run(model, row.key);
-  }
+  runMigrations.immediate();
 }

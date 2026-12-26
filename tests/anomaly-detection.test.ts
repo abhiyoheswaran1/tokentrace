@@ -179,4 +179,42 @@ describe("detectAnomalies", () => {
     expect(report.summary.byMetric.cost).toBe(1);
     expect(report.summary.latestAnomalyDate).toBe(dateAt(14));
   });
+
+  it("caps default minWindow by windowSize so windowSize 3 and 4 detect spikes", () => {
+    const spike3 = detectAnomalies(makeSeries([90, 100, 110, 1000]), { windowSize: 3 });
+    expect(
+      spike3.anomalies.find((a) => a.date === dateAt(3) && a.metric === "tokens")?.severity
+    ).toBe("severe");
+
+    const spike4 = detectAnomalies(makeSeries([90, 110, 90, 110, 1000]), { windowSize: 4 });
+    expect(
+      spike4.anomalies.find((a) => a.date === dateAt(4) && a.metric === "tokens")?.severity
+    ).toBe("severe");
+  });
+
+  it("normalizes non-finite window options and ignores NaN or Infinity samples", () => {
+    const series = makeSeries([...stableBaseline(), Number.NaN, Number.POSITIVE_INFINITY, 1000]);
+    series[2]!.totalTokens = Number.NaN;
+    series[3]!.cost = Number.POSITIVE_INFINITY;
+
+    const report = detectAnomalies(series, {
+      windowSize: Number.NaN,
+      minWindow: Number.POSITIVE_INFINITY
+    });
+
+    expect(report.windowSize).toBe(14);
+    for (const anomaly of report.anomalies) {
+      expect(Number.isFinite(anomaly.value)).toBe(true);
+      expect(Number.isFinite(anomaly.baseline)).toBe(true);
+      expect(Number.isFinite(anomaly.zScore)).toBe(true);
+      expect(Number.isFinite(anomaly.deviation)).toBe(true);
+      if (anomaly.ratio !== null) {
+        expect(Number.isFinite(anomaly.ratio)).toBe(true);
+      }
+    }
+    const spike = report.anomalies.find(
+      (a) => a.date === dateAt(series.length - 1) && a.metric === "tokens"
+    );
+    expect(spike?.severity).toBe("severe");
+  });
 });

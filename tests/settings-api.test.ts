@@ -124,4 +124,33 @@ describe("/api/settings", () => {
     expect(fetched.customFolders).toEqual([]);
     expect(fetched.storeRawMessageContent).toBe(false);
   });
+
+  it("PUT strips relative, NUL-byte, and filesystem-root customFolders while deduplicating valid paths", async () => {
+    const { GET, PUT } = await loadRoute();
+    const homeLogs = path.join(os.homedir(), "tokentrace-api-logs");
+
+    const response = await PUT(
+      putRequest({
+        customFolders: [
+          ".",
+          "../etc",
+          "/tmp/a\0b",
+          "/",
+          "///",
+          "/tmp/../..",
+          "~/tokentrace-api-logs",
+          homeLogs,
+          "/tmp/valid",
+          "/tmp/valid/"
+        ]
+      })
+    );
+
+    expect(response.status).toBe(200);
+    const saved = await response.json();
+    expect(saved.customFolders).toEqual([homeLogs, "/tmp/valid"]);
+
+    const fetched = await (await GET()).json();
+    expect(fetched.customFolders).toEqual([homeLogs, "/tmp/valid"]);
+  });
 });

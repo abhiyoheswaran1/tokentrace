@@ -73,9 +73,9 @@ function normalizeMatchers(value: unknown) {
         .filter((item): item is string => typeof item === "string")
         .map((item) => item.trim())
         .filter(Boolean)
-        .slice(0, 12)
+        .map((item) => (item.startsWith(".") ? item.toLowerCase() : item))
     )
-  );
+  ).slice(0, 12);
 }
 
 export function normalizeImportProfiles(value: unknown): ImportProfile[] {
@@ -89,29 +89,37 @@ export function normalizeImportProfiles(value: unknown): ImportProfile[] {
       enabled: override?.enabled === false ? false : profile.enabled
     };
   });
-  const customProfiles = custom
-    .filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === "object")
-    .filter((item) => typeof item.id === "string" && !builtInImportProfiles.some((profile) => profile.id === item.id))
-    .map((item) => {
-      const label = typeof item.label === "string" && item.label.trim() ? item.label.trim().slice(0, 80) : "Custom import profile";
-      const matchers = normalizeMatchers(item.matchers);
-      const id = typeof item.id === "string" && item.id.startsWith("custom-")
-        ? item.id
-        : `custom-${slug(label) || "profile"}`;
-      return {
-        id,
-        label,
-        kind: normalizeKind(item.kind),
-        description:
-          typeof item.description === "string" && item.description.trim()
-            ? item.description.trim().slice(0, 240)
-            : "Custom local log convention.",
-        matchers,
-        enabled: item.enabled !== false,
-        builtIn: false
-      };
-    })
-    .filter((profile) => profile.matchers.length > 0);
+  const seenCustomIds = new Set<string>();
+  const customProfiles: ImportProfile[] = [];
+  for (const item of custom) {
+    if (!item || typeof item !== "object") continue;
+    const record = item as Record<string, unknown>;
+    if (typeof record.id !== "string") continue;
+    if (builtInImportProfiles.some((profile) => profile.id === record.id)) continue;
+
+    const label = typeof record.label === "string" && record.label.trim() ? record.label.trim().slice(0, 80) : "Custom import profile";
+    const matchers = normalizeMatchers(record.matchers);
+    if (matchers.length === 0) continue;
+
+    const rawId = record.id.trim();
+    const sanitizedSuffix = rawId.startsWith("custom-") ? slug(rawId.slice("custom-".length)) : "";
+    const id = sanitizedSuffix ? `custom-${sanitizedSuffix}` : `custom-${slug(label) || "profile"}`;
+    if (seenCustomIds.has(id)) continue;
+    seenCustomIds.add(id);
+
+    customProfiles.push({
+      id,
+      label,
+      kind: normalizeKind(record.kind),
+      description:
+        typeof record.description === "string" && record.description.trim()
+          ? record.description.trim().slice(0, 240)
+          : "Custom local log convention.",
+      matchers,
+      enabled: record.enabled !== false,
+      builtIn: false
+    });
+  }
 
   return [...builtIns, ...customProfiles];
 }
@@ -127,7 +135,8 @@ export function enabledImportProfileMatchers(profiles: ImportProfile[]) {
   return profiles
     .filter((profile) => profile.enabled)
     .flatMap((profile) => profile.matchers)
-    .filter((matcher) => matcher.startsWith("."));
+    .filter((matcher) => matcher.startsWith("."))
+    .map((matcher) => matcher.toLowerCase());
 }
 
 export function importProfileForAdapter(adapterId: string, filePath?: string, profiles = builtInImportProfiles): ImportProfile | null {

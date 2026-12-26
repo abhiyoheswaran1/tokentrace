@@ -136,4 +136,30 @@ describe("session timeline", () => {
 
     expect(buildSessionTimeline("missing")).toBeNull();
   });
+
+  it("orders NULL-timestamp interactions after timestamped interactions", async () => {
+    const { buildSessionTimeline, sqlite } = await loadTimeline();
+    seedTimeline(sqlite);
+    sqlite.prepare("INSERT INTO models (id, provider_id, name) VALUES ('gpt-legacy', 'openai', 'gpt-legacy')").run();
+    sqlite
+      .prepare(
+        `INSERT INTO interactions
+          (id, source_id, session_id, timestamp, role, model_id, input_tokens, output_tokens,
+           cache_read_tokens, cache_write_tokens, reasoning_tokens, total_tokens, token_confidence,
+           cost, cost_estimated, raw_text_preview, raw_text)
+         VALUES
+          ('i0-null', 'i0-null', 'session-1', NULL, 'user', 'gpt-legacy', 10, 0, 0, 0, 0, 10, 'exact', 0.001, 0, 'null ts', 'secret null')`
+      )
+      .run();
+
+    const timeline = buildSessionTimeline("session-1");
+    const interactionEvents = timeline?.events.filter((event) => event.kind === "interaction") ?? [];
+    expect(interactionEvents.map((event) => event.interactionId)).toEqual(["i1", "i2", "i3", "i0-null"]);
+
+    const modelChanges = timeline?.events.filter((event) => event.kind === "model-change") ?? [];
+    expect(modelChanges.map((event) => event.detail)).toEqual([
+      "gpt-5.5 -> gpt-5.4-mini",
+      "gpt-5.4-mini -> gpt-legacy"
+    ]);
+  });
 });

@@ -1,6 +1,6 @@
 import { getBundledPricingManifest } from "@/src/lib/pricing-manifest";
 import { recalculateInteractionCosts } from "@/src/lib/cost-recalculation";
-import { db } from "./client";
+import { db, sqlite } from "./client";
 import { models, providers, settings, tools } from "./schema";
 
 const seedProviders = [
@@ -45,43 +45,47 @@ export function seedDatabase() {
   const pricingManifest = getBundledPricingManifest();
   const effectiveFrom = new Date(pricingManifest.effectiveFrom);
 
-  for (const provider of seedProviders) {
-    db.insert(providers).values(provider).onConflictDoNothing().run();
-  }
+  const runSeed = sqlite.transaction(() => {
+    for (const provider of seedProviders) {
+      db.insert(providers).values(provider).onConflictDoNothing().run();
+    }
 
-  for (const tool of seedTools) {
-    db.insert(tools).values(tool).onConflictDoNothing().run();
-  }
+    for (const tool of seedTools) {
+      db.insert(tools).values(tool).onConflictDoNothing().run();
+    }
 
-  for (const model of pricingManifest.models) {
-    db.insert(models)
+    for (const model of pricingManifest.models) {
+      db.insert(models)
+        .values({
+          id: model.id,
+          providerId: model.providerId,
+          name: model.name,
+          inputTokenPrice: model.inputTokenPrice,
+          outputTokenPrice: model.outputTokenPrice,
+          cachedInputTokenPrice: model.cachedInputTokenPrice,
+          cacheWriteTokenPrice: model.cacheWriteTokenPrice,
+          currency: pricingManifest.currency,
+          effectiveFrom,
+          rawMetadata: metadataForModel(model, pricingManifest)
+        })
+        .onConflictDoNothing()
+        .run();
+    }
+
+    db.insert(settings)
       .values({
-        id: model.id,
-        providerId: model.providerId,
-        name: model.name,
-        inputTokenPrice: model.inputTokenPrice,
-        outputTokenPrice: model.outputTokenPrice,
-        cachedInputTokenPrice: model.cachedInputTokenPrice,
-        cacheWriteTokenPrice: model.cacheWriteTokenPrice,
-        currency: pricingManifest.currency,
-        effectiveFrom,
-        rawMetadata: metadataForModel(model, pricingManifest)
+        key: "app",
+        value: {
+          customFolders: [],
+          storeRawMessageContent: false
+        },
+        updatedAt: new Date()
       })
       .onConflictDoNothing()
       .run();
-  }
 
-  db.insert(settings)
-    .values({
-      key: "app",
-      value: {
-        customFolders: [],
-        storeRawMessageContent: false
-      },
-      updatedAt: new Date()
-    })
-    .onConflictDoNothing()
-    .run();
+    recalculateInteractionCosts();
+  });
 
-  recalculateInteractionCosts();
+  runSeed();
 }

@@ -82,6 +82,7 @@ type AccountingAggregateRow = {
   cachedTokens: number;
   dashboardComparableTokens: number;
   balanceDeltaTokens: number;
+  absBalanceDeltaTokens: number;
 };
 
 type ProviderAccountingSqlRow = ProviderAccountingRow;
@@ -92,7 +93,8 @@ function rowToNumbers(row: AccountingAggregateRow): AccountingAggregateRow {
     nonCacheTokens: number(row.nonCacheTokens),
     cachedTokens: number(row.cachedTokens),
     dashboardComparableTokens: number(row.dashboardComparableTokens),
-    balanceDeltaTokens: number(row.balanceDeltaTokens)
+    balanceDeltaTokens: number(row.balanceDeltaTokens),
+    absBalanceDeltaTokens: number(row.absBalanceDeltaTokens)
   };
 }
 
@@ -104,6 +106,10 @@ function notesFor(report: AccountingAggregateRow) {
   if (report.balanceDeltaTokens !== 0) {
     notes.unshift(
       `${Math.abs(report.balanceDeltaTokens).toLocaleString()} tokens are outside the visible buckets and need parser/accounting review.`
+    );
+  } else if (report.absBalanceDeltaTokens !== 0) {
+    notes.unshift(
+      `${report.absBalanceDeltaTokens.toLocaleString()} tokens have offsetting per-row bucket deltas and need parser/accounting review.`
     );
   }
   return notes;
@@ -120,7 +126,10 @@ export function buildAccountingInvariants(filters: AnalyticsFilters = {}): Accou
         COALESCE(SUM(CASE WHEN i.token_confidence = 'exact' THEN i.total_tokens ELSE 0 END), 0) AS dashboardComparableTokens,
         COALESCE(SUM(i.total_tokens - (
           i.input_tokens + i.output_tokens + i.reasoning_tokens + i.cache_read_tokens + i.cache_write_tokens
-        )), 0) AS balanceDeltaTokens
+        )), 0) AS balanceDeltaTokens,
+        COALESCE(SUM(ABS(i.total_tokens - (
+          i.input_tokens + i.output_tokens + i.reasoning_tokens + i.cache_read_tokens + i.cache_write_tokens
+        ))), 0) AS absBalanceDeltaTokens
        FROM interactions i
        WHERE 1 = 1 ${filter.sql}`
     )
@@ -162,8 +171,12 @@ export function buildAccountingInvariants(filters: AnalyticsFilters = {}): Accou
   }));
 
   return {
-    status: totals.balanceDeltaTokens === 0 ? "ready" : "review",
-    ...totals,
+    status: totals.absBalanceDeltaTokens === 0 ? "ready" : "review",
+    processedTokens: totals.processedTokens,
+    nonCacheTokens: totals.nonCacheTokens,
+    cachedTokens: totals.cachedTokens,
+    dashboardComparableTokens: totals.dashboardComparableTokens,
+    balanceDeltaTokens: totals.balanceDeltaTokens,
     definitions,
     providerRows,
     notes: notesFor(totals)

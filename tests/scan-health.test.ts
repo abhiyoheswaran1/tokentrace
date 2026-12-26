@@ -375,4 +375,60 @@ describe("scan health", () => {
     expect(health.costCoverage.priced).toBe(3);
     expect(health.actions.some((item) => item.label === "Set model rate")).toBe(true);
   });
+
+  it("reports scan-level errors without claiming 0 files failed", () => {
+    const health = buildScanHealth({
+      scanRuns: [
+        {
+          id: "scan-1",
+          startedAt: 1,
+          completedAt: 2,
+          filesScanned: 0,
+          recordsImported: 0,
+          warnings: [],
+          errors: ["database locked"]
+        }
+      ],
+      scanFiles: [],
+      confidence: emptyConfidence
+    });
+
+    expect(health.tone).toBe("destructive");
+    expect(health.description).not.toContain("0 files failed");
+    expect(health.description).toContain("1 scan error");
+  });
+
+  it("does not recommend adding custom folders when files imported with errors", () => {
+    const health = buildScanHealth({
+      scanRuns: [
+        {
+          id: "scan-1",
+          startedAt: 1,
+          completedAt: 2,
+          filesScanned: 1,
+          recordsImported: 5,
+          warnings: [],
+          errors: []
+        }
+      ],
+      scanFiles: [
+        {
+          id: "file-1",
+          scanRunId: "scan-1",
+          path: "/tmp/partial.jsonl",
+          modifiedTime: 1,
+          sizeBytes: 100,
+          parser: "claude-code",
+          status: "imported_with_errors",
+          recordsImported: 5,
+          warnings: [],
+          errors: ["malformed line"],
+          rawMetadata: {}
+        }
+      ],
+      confidence: emptyConfidence
+    });
+
+    expect(health.actions.some((item) => item.label === "Add custom folders")).toBe(false);
+  });
 });

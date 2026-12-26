@@ -147,10 +147,13 @@ export function buildScanHealthStatus({
   }
 
   if (stats.failed > 0 || stats.importedWithErrors > 0 || stats.hardErrorCount > 0) {
+    const failedFileCount = stats.failed + stats.importedWithErrors;
     return {
       headline: "Scan needs attention",
       description: `${joinHealthParts([
-        `${plural(stats.failed + stats.importedWithErrors, "file")} failed or imported with errors`,
+        failedFileCount > 0
+          ? `${plural(failedFileCount, "file")} failed or imported with errors`
+          : `${plural(stats.hardErrorCount, "scan error")} occurred`,
         stats.unsupported > 0 ? `${plural(stats.unsupported, "file")} need parser review` : ""
       ].filter(Boolean))} in the latest scan.`,
       tone: "destructive"
@@ -216,7 +219,14 @@ export function buildScanHealthActions({
   if (freshness.state === "stale") {
     actions.push(action("Run a fresh scan", "/settings#scan-controls", freshness.description, "warning"));
   }
-  if (latestRun && stats.imported === 0 && stats.duplicates === 0 && stats.unsupported === 0 && stats.failed === 0) {
+  if (
+    latestRun &&
+    stats.imported === 0 &&
+    stats.importedWithErrors === 0 &&
+    stats.duplicates === 0 &&
+    stats.unsupported === 0 &&
+    stats.failed === 0
+  ) {
     actions.push(action("Add custom folders", "/settings#custom-folders", "No files were imported by the latest scan.", "warning"));
   }
   if (latestRun) {

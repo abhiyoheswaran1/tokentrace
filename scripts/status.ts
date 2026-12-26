@@ -30,7 +30,11 @@ async function renderClaudeStatusLine(statusOptions: Extract<StatusCliOptions, {
   const { buildClaudeStatusLine } = await import("@/src/lib/claude-statusline");
   const text = await readStdin();
   try {
-    const input = JSON.parse(text);
+    const input: unknown = JSON.parse(text);
+    if (!input || typeof input !== "object" || Array.isArray(input)) {
+      console.log("TokenTrace | Claude | status input unavailable");
+      return;
+    }
     console.log(await buildClaudeStatusLine(input, { mode: statusOptions.mode }));
   } catch {
     console.log("TokenTrace | Claude | status input unavailable");

@@ -102,9 +102,14 @@ export async function summarizeClaudeTranscript(filePath: string): Promise<Claud
   return summary.interactions > 0 ? summary : null;
 }
 
+function isStatusInputObject(value: unknown): value is ClaudeStatusInput {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
 function summarizeClaudeContext(input: ClaudeStatusInput): ClaudeTranscriptSummary | null {
+  if (!isStatusInputObject(input)) return null;
   const usage = input.context_window?.current_usage;
-  if (!usage) return null;
+  if (!usage || typeof usage !== "object" || Array.isArray(usage)) return null;
   const inputTokens = positiveInteger(usage.input_tokens);
   const outputTokens = positiveInteger(usage.output_tokens);
   const cacheReadTokens = positiveInteger(usage.cache_read_input_tokens);
@@ -126,12 +131,13 @@ function summarizeClaudeContext(input: ClaudeStatusInput): ClaudeTranscriptSumma
 }
 
 export async function buildClaudeStatusLine(input: ClaudeStatusInput, options: { mode?: StatusLineMode } = {}) {
-  const transcriptPath = string(input.transcript_path);
+  const safeInput: ClaudeStatusInput = isStatusInputObject(input) ? input : {};
+  const transcriptPath = string(safeInput.transcript_path);
   const transcriptSummary = transcriptPath ? await summarizeClaudeTranscript(transcriptPath) : null;
-  const summary = transcriptSummary ?? summarizeClaudeContext(input);
-  const model = string(input.model?.display_name) ?? summary?.model ?? string(input.model?.id) ?? "Claude";
-  const cost = optionalNumber(input.cost?.total_cost_usd);
-  const contextUsed = optionalNumber(input.context_window?.used_percentage);
+  const summary = transcriptSummary ?? summarizeClaudeContext(safeInput);
+  const model = string(safeInput.model?.display_name) ?? summary?.model ?? string(safeInput.model?.id) ?? "Claude";
+  const cost = optionalNumber(safeInput.cost?.total_cost_usd);
+  const contextUsed = optionalNumber(safeInput.context_window?.used_percentage);
   const context = contextUsed == null ? null : `ctx ${Math.round(contextUsed)}%`;
   const costLabel = `cost ${formatCurrency(cost)}`;
   const pricing = cost == null ? "pricing repair" : "priced";

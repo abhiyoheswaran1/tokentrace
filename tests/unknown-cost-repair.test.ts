@@ -693,6 +693,66 @@ describe("unknown cost repair state", () => {
       status: "resolved",
       notes: "Backfilled pricing."
     });
+
+    // Reopening a migrated review and clearing notes must survive subsequent startups / migrations.
+    saveUnknownCostReview({
+      key: "missing-pricing:Anthropic:claude-old",
+      status: "unresolved",
+      notes: ""
+    });
+
+    const reloaded = await loadRepair(dbPath);
+    expect(reloaded.getUnknownCostReview("missing-pricing:Anthropic:claude-old")).toMatchObject({
+      sourceFile: "/tmp/claude/old.jsonl",
+      model: "claude-old",
+      cause: "missing-pricing",
+      status: "unresolved",
+      notes: ""
+    });
+  });
+
+  it("rolls back the entire migration atomically if backfill fails", async () => {
+    const dbPath = await createTempDbPath();
+    const sqlite = new Database(dbPath);
+    sqlite.exec(`
+      CREATE TABLE unknown_cost_reviews (
+        key TEXT PRIMARY KEY,
+        state TEXT NOT NULL DEFAULT 'unresolved',
+        note TEXT NOT NULL DEFAULT '',
+        updated_at INTEGER NOT NULL DEFAULT 1700000000000
+      );
+      INSERT INTO unknown_cost_reviews (key, state, note, updated_at)
+      VALUES ('missing-pricing:Anthropic:claude-old', 'ignored', 'Already reviewed.', 1700000000000);
+      CREATE TRIGGER fail_review_backfill
+      BEFORE UPDATE ON unknown_cost_reviews
+      BEGIN
+        SELECT RAISE(ABORT, 'simulated backfill failure');
+      END;
+    `);
+
+    const { applyMigrations } = await import("@/src/db/migrate-core");
+    expect(() => applyMigrations(sqlite)).toThrow("simulated backfill failure");
+
+    const columns = sqlite
+      .prepare("PRAGMA table_info(unknown_cost_reviews)")
+      .all() as Array<{ name: string }>;
+    expect(columns.map((column) => column.name)).toEqual(["key", "state", "note", "updated_at"]);
+
+    const row = sqlite
+      .prepare("SELECT key, state, note, updated_at FROM unknown_cost_reviews WHERE key = ?")
+      .get("missing-pricing:Anthropic:claude-old");
+    expect(row).toEqual({
+      key: "missing-pricing:Anthropic:claude-old",
+      state: "ignored",
+      note: "Already reviewed.",
+      updated_at: 1700000000000
+    });
+
+    const providersTable = sqlite
+      .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'providers'")
+      .get();
+    expect(providersTable).toBeUndefined();
+    sqlite.close();
   });
 
   it("applies bulk review actions to unresolved repair groups", async () => {
@@ -731,5 +791,69 @@ describe("unknown cost repair state", () => {
       status: "needs-parser-review",
       notes: "Bulk parser review"
     });
+  });
+
+  it("bulk updates multiple keys with preserved metadata and a single workbench lookup", async () => {
+    const { buildUnknownCostRepairWorkbench, bulkUpdateUnknownCostRepairs, getUnknownCostReview, sqlite } =
+      await loadRepair();
+    const prepared = await import("@/src/db/prepared");
+
+    sqlite.prepare("INSERT INTO providers (id, name, type) VALUES ('openai', 'OpenAI', 'llm-provider')").run();
+    sqlite.prepare("INSERT INTO tools (id, provider_id, name) VALUES ('codex', 'openai', 'Codex CLI')").run();
+    sqlite
+      .prepare(
+        `INSERT INTO models (id, provider_id, name, input_token_price, output_token_price, currency)
+         VALUES
+          ('m1', 'openai', 'gpt-gap-1', NULL, NULL, 'USD'),
+          ('m2', 'openai', 'gpt-gap-2', NULL, NULL, 'USD'),
+          ('m3', 'openai', 'gpt-gap-3', NULL, NULL, 'USD')`
+      )
+      .run();
+    sqlite
+      .prepare(
+        `INSERT INTO sessions (id, source_id, tool_id, started_at, title, source_file)
+         VALUES
+          ('s1', 'src-1', 'codex', 10, 'S1', '/tmp/s1.jsonl'),
+          ('s2', 'src-2', 'codex', 20, 'S2', '/tmp/s2.jsonl'),
+          ('s3', 'src-3', 'codex', 30, 'S3', '/tmp/s3.jsonl')`
+      )
+      .run();
+    sqlite
+      .prepare(
+        `INSERT INTO interactions
+          (id, source_id, session_id, role, model_id, input_tokens, output_tokens, total_tokens, token_confidence, cost)
+         VALUES
+          ('i1', 'is1', 's1', 'assistant', 'm1', 10, 5, 15, 'exact', NULL),
+          ('i2', 'is2', 's2', 'assistant', 'm2', 10, 5, 15, 'exact', NULL),
+          ('i3', 'is3', 's3', 'assistant', 'm3', 10, 5, 15, 'exact', NULL)`
+      )
+      .run();
+
+    const groups = buildUnknownCostRepairWorkbench().groups;
+    expect(groups).toHaveLength(3);
+
+    const prepareSpy = vi.spyOn(prepared, "prepareCached");
+    const result = bulkUpdateUnknownCostRepairs({
+      keys: groups.map((group) => group.key),
+      status: "ignored",
+      notes: "Batch ignored"
+    });
+
+    const workbenchQueryCalls = prepareSpy.mock.calls.filter(([sql]) =>
+      String(sql).includes("interactions_cost_repair_idx")
+    );
+    expect(workbenchQueryCalls).toHaveLength(1);
+    expect(result.updated).toBe(3);
+
+    for (const group of groups) {
+      expect(getUnknownCostReview(group.key)).toMatchObject({
+        key: group.key,
+        sourceFile: group.sourceFile,
+        model: group.model,
+        cause: group.cause,
+        status: "ignored",
+        notes: "Batch ignored"
+      });
+    }
   });
 });

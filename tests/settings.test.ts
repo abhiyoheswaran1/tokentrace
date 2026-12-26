@@ -15,12 +15,12 @@ async function loadSettings() {
   process.env.DATABASE_URL = `file:${dbPath}`;
   vi.resetModules();
 
-  const [{ getAppSettings }, { sqlite }] = await Promise.all([
+  const [{ getAppSettings, normalizeUsageGuardrails, saveAppSettings }, { sqlite }] = await Promise.all([
     import("@/src/db/settings"),
     import("@/src/db/client")
   ]);
   activeSqlite = sqlite;
-  return { getAppSettings, sqlite };
+  return { getAppSettings, normalizeUsageGuardrails, saveAppSettings, sqlite };
 }
 
 afterEach(async () => {
@@ -70,5 +70,92 @@ describe("app settings normalization", () => {
         lastScheduledScanMessage: null
       }
     });
+  });
+
+  it("falls back to default settings on malformed JSON or empty string", async () => {
+    const { getAppSettings, sqlite } = await loadSettings();
+    const insert = sqlite.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('app', ?)");
+
+    for (const rawValue of ["{not-json", ""]) {
+      insert.run(rawValue);
+      const loaded = getAppSettings();
+      expect(loaded.customFolders).toEqual([]);
+      expect(loaded.storeRawMessageContent).toBe(false);
+      expect(loaded.usageGuardrails).toEqual({
+        monthlyCostLimitUsd: null,
+        monthlyTokenLimit: null,
+        scoped: []
+      });
+    }
+  });
+
+  it("propagates real SQLite errors instead of swallowing them", async () => {
+    const { getAppSettings, sqlite } = await loadSettings();
+    sqlite.exec("DROP TABLE settings;");
+    expect(() => getAppSettings()).toThrow(/no such table: settings/i);
+
+    sqlite.close();
+    activeSqlite = null;
+    expect(() => getAppSettings()).toThrow(/database connection is not open/i);
+  });
+
+  it("returns fresh default copies from getAppSettings and normalizeUsageGuardrails", async () => {
+    const { getAppSettings, normalizeUsageGuardrails } = await loadSettings();
+
+    const firstGuardrails = normalizeUsageGuardrails(null);
+    firstGuardrails.monthlyCostLimitUsd = 999;
+    firstGuardrails.scoped.push({
+      id: "mutated",
+      scope: "tool",
+      name: "mutated",
+      monthlyCostLimitUsd: 1,
+      monthlyTokenLimit: null,
+      warningThreshold: 0.8
+    });
+    expect(normalizeUsageGuardrails(null)).toEqual({
+      monthlyCostLimitUsd: null,
+      monthlyTokenLimit: null,
+      scoped: []
+    });
+
+    const firstSettings = getAppSettings();
+    firstSettings.customFolders.push("/tmp/mutated");
+    firstSettings.storeRawMessageContent = true;
+    firstSettings.usageGuardrails.monthlyCostLimitUsd = 123;
+    expect(getAppSettings().customFolders).toEqual([]);
+    expect(getAppSettings().storeRawMessageContent).toBe(false);
+    expect(getAppSettings().usageGuardrails.monthlyCostLimitUsd).toBeNull();
+  });
+
+  it("strips unsafe customFolders on both getAppSettings and saveAppSettings", async () => {
+    const { getAppSettings, saveAppSettings, sqlite } = await loadSettings();
+    const homeLogs = path.join(os.homedir(), "tokentrace-logs");
+    const dirtyFolders = [
+      ".",
+      "../etc",
+      "relative/path",
+      "/tmp/a\0b",
+      "/",
+      "///",
+      "/tmp/../..",
+      "~/tokentrace-logs",
+      homeLogs,
+      "/tmp/usage",
+      " /tmp/usage/ "
+    ];
+
+    sqlite
+      .prepare("INSERT INTO settings (key, value) VALUES ('app', ?)")
+      .run(JSON.stringify({ customFolders: dirtyFolders }));
+    expect(getAppSettings().customFolders).toEqual([homeLogs, "/tmp/usage"]);
+
+    const saved = saveAppSettings({
+      ...getAppSettings(),
+      customFolders: dirtyFolders
+    });
+    expect(saved.customFolders).toEqual([homeLogs, "/tmp/usage"]);
+
+    const stored = sqlite.prepare("SELECT value FROM settings WHERE key = 'app'").get() as { value: string };
+    expect(JSON.parse(stored.value).customFolders).toEqual([homeLogs, "/tmp/usage"]);
   });
 });

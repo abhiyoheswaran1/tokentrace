@@ -108,4 +108,60 @@ describe("post-session review", () => {
     expect(renderPostSessionReviewText(review)).toContain("7 new records imported");
     expect(renderPostSessionReviewText(review)).toContain("Parser warnings: 1");
   });
+
+  it("deduplicates parser warnings by sourceFile and reports the full unique count beyond 5", () => {
+    const warningSessions = [
+      { id: "w1", sourceFile: "/tmp/dup.jsonl", parserStatus: "imported_with_errors" },
+      { id: "w2", sourceFile: "/tmp/dup.jsonl", parserStatus: "imported_with_errors" },
+      { id: "w3", sourceFile: "/tmp/b.jsonl", parserStatus: "partial" },
+      { id: "w4", sourceFile: "/tmp/c.jsonl", parserStatus: "unsupported" },
+      { id: "w5", sourceFile: "/tmp/d.jsonl", parserStatus: "imported_with_errors" },
+      { id: "w6", sourceFile: "/tmp/e.jsonl", parserStatus: "imported_with_errors" },
+      { id: "w7", sourceFile: "/tmp/f.jsonl", parserStatus: "partial" },
+      { id: "ok", sourceFile: "/tmp/ok.jsonl", parserStatus: "imported" }
+    ].map((item) => ({
+      ...item,
+      title: item.id,
+      tool: "Claude Code",
+      project: "TokenTrace",
+      models: "claude-sonnet-4-5",
+      totalTokens: 1_000,
+      cost: 0.1
+    }));
+
+    const review = buildPostSessionReview({
+      scanDiff: {
+        latestScanId: "scan-3",
+        previousScanId: "scan-2",
+        latestStartedAt: 1,
+        previousStartedAt: 0,
+        latestCompletedAt: 2,
+        previousCompletedAt: 1,
+        current: { filesScanned: 8, recordsImported: 8, imported: 1, importedWithErrors: 4, duplicates: 0, ignored: 0, unsupported: 1, failed: 0 },
+        previous: { filesScanned: 0, recordsImported: 0, imported: 0, importedWithErrors: 0, duplicates: 0, ignored: 0, unsupported: 0, failed: 0 },
+        delta: { filesScanned: 8, recordsImported: 8, imported: 1, importedWithErrors: 4, duplicates: 0, ignored: 0, unsupported: 1, failed: 0 },
+        explanation: null
+      },
+      usageGuardrails: {
+        monthLabel: "May 2026",
+        window: { from: 0, to: 1 },
+        cost: { configured: false, used: 0, limit: null, percent: 0, remaining: null, status: "not-configured" },
+        tokens: { configured: false, used: 0, limit: null, percent: 0, remaining: null, status: "not-configured" },
+        scoped: [],
+        anomalies: []
+      },
+      summary: { unknownCostInteractions: 0 },
+      sessions: warningSessions
+    });
+
+    expect(review.parserWarnings).toBe(6);
+    expect(review.parserWarningSources).toHaveLength(5);
+    expect(review.parserWarningSources.map((source) => source.sourceFile)).toEqual([
+      "/tmp/dup.jsonl",
+      "/tmp/b.jsonl",
+      "/tmp/c.jsonl",
+      "/tmp/d.jsonl",
+      "/tmp/e.jsonl"
+    ]);
+  });
 });

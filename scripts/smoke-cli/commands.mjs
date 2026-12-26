@@ -94,6 +94,11 @@ export async function smokeCliData(context) {
     const doctor = jsonCommand(context, ["doctor", "--json"]);
     if (!doctor.supportMatrix?.summary) throw new Error("Doctor JSON is missing support matrix.");
 
+    const preflight = jsonCommand(context, ["preflight", "--json"]);
+    if (preflight.schemaVersion !== "tokentrace.preflight.v1") {
+      throw new Error("Preflight JSON is missing expected schemaVersion.");
+    }
+
     const evidence = jsonCommand(context, ["evidence", "--json"]);
     if (!evidence.metric || !evidence.totals) throw new Error("Evidence JSON is missing trail data.");
     expectFailure(context, ["evidence", "--metric=not-real", "--json"], "Invalid evidence metric");

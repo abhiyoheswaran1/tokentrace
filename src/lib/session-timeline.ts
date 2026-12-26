@@ -225,7 +225,7 @@ export function buildSessionTimeline(sessionId: string): SessionTimeline | null 
        FROM interactions i
        LEFT JOIN models m ON m.id = i.model_id
        WHERE i.session_id = ?
-       ORDER BY COALESCE(i.timestamp, 0) ASC, i.id ASC`
+       ORDER BY CASE WHEN i.timestamp IS NULL THEN 1 ELSE 0 END ASC, i.timestamp ASC, i.id ASC`
     )
     .all(sessionId) as InteractionRow[];
 

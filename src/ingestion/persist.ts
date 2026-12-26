@@ -34,17 +34,36 @@ function upsertProvider(session: NormalizedSession) {
   );
 }
 
-function upsertTool(session: NormalizedSession) {
+function getToolById(toolId: string) {
+  return sqlite
+    .prepare("SELECT id, provider_id FROM tools WHERE id = ?")
+    .get(toolId) as { id: string; provider_id: string } | undefined;
+}
+
+function getToolByProviderAndName(providerId: string, name: string) {
+  return sqlite
+    .prepare("SELECT id, provider_id FROM tools WHERE provider_id = ? AND name = ?")
+    .get(providerId, name) as { id: string; provider_id: string } | undefined;
+}
+
+function ensureTool(session: NormalizedSession) {
+  const existingById = getToolById(session.tool.id);
+  if (existingById) return existingById;
+
+  const existingByName = getToolByProviderAndName(session.provider.id, session.tool.name);
+  if (existingByName) return existingByName;
+
   insertIgnore(
     "INSERT OR IGNORE INTO tools (id, provider_id, name) VALUES (?, ?, ?)",
     [session.tool.id, session.provider.id, session.tool.name]
   );
-}
-
-function providerForTool(toolId: string) {
-  return sqlite.prepare("SELECT provider_id FROM tools WHERE id = ?").get(toolId) as
-    | { provider_id: string }
-    | undefined;
+  return (
+    getToolById(session.tool.id) ??
+    getToolByProviderAndName(session.provider.id, session.tool.name) ?? {
+      id: session.tool.id,
+      provider_id: session.provider.id
+    }
+  );
 }
 
 function ensureProvider(providerId: string, providerName: string) {
@@ -154,14 +173,26 @@ function ensureProject(session: NormalizedSession) {
   );
 }
 
+function sanitizeTokenCount(value: number | null | undefined): number | null {
+  if (typeof value !== "number" || !Number.isFinite(value)) return null;
+  return Math.max(0, Math.round(value));
+}
+
 function normalizeTokens(interaction: NormalizedInteraction, providerId: string) {
+  const rawInput = sanitizeTokenCount(interaction.inputTokens);
+  const rawOutput = sanitizeTokenCount(interaction.outputTokens);
+  const rawCacheRead = sanitizeTokenCount(interaction.cacheReadTokens);
+  const rawCacheWrite = sanitizeTokenCount(interaction.cacheWriteTokens);
+  const rawReasoning = sanitizeTokenCount(interaction.reasoningTokens);
+  const rawTotal = sanitizeTokenCount(interaction.totalTokens);
+
   const providedAnyToken = [
-    interaction.inputTokens,
-    interaction.outputTokens,
-    interaction.cacheReadTokens,
-    interaction.cacheWriteTokens,
-    interaction.reasoningTokens,
-    interaction.totalTokens
+    rawInput,
+    rawOutput,
+    rawCacheRead,
+    rawCacheWrite,
+    rawReasoning,
+    rawTotal
   ].some((value) => value != null && value > 0);
   const baseText = interaction.rawText || interaction.rawTextPreview || "";
   const estimate = estimateTokensFromText(baseText, {
@@ -171,11 +202,11 @@ function normalizeTokens(interaction: NormalizedInteraction, providerId: string)
   const estimatedTokens = Boolean(interaction.estimatedTokens || !providedAnyToken);
   let tokenConfidence = interaction.tokenConfidence ?? "unknown";
 
-  let inputTokens = interaction.inputTokens ?? 0;
-  let outputTokens = interaction.outputTokens ?? 0;
-  const cacheReadTokens = interaction.cacheReadTokens ?? 0;
-  const cacheWriteTokens = interaction.cacheWriteTokens ?? 0;
-  const reasoningTokens = interaction.reasoningTokens ?? 0;
+  let inputTokens = rawInput ?? 0;
+  let outputTokens = rawOutput ?? 0;
+  const cacheReadTokens = rawCacheRead ?? 0;
+  const cacheWriteTokens = rawCacheWrite ?? 0;
+  const reasoningTokens = rawReasoning ?? 0;
 
   if (!providedAnyToken && estimate.tokens > 0) {
     if (interaction.role === "assistant") outputTokens = estimate.tokens;
@@ -184,7 +215,7 @@ function normalizeTokens(interaction: NormalizedInteraction, providerId: string)
   }
 
   const summed = inputTokens + outputTokens + cacheReadTokens + cacheWriteTokens + reasoningTokens;
-  const totalTokens = Math.max(interaction.totalTokens ?? 0, summed);
+  const totalTokens = Math.max(rawTotal ?? 0, summed);
 
   return {
     inputTokens,
@@ -243,11 +274,12 @@ export function importSessions(
 
     for (const session of records) {
       upsertProvider(session);
-      upsertTool(session);
-      const providerId = providerForTool(session.tool.id)?.provider_id ?? session.provider.id;
+      const tool = ensureTool(session);
+      const toolId = tool.id;
+      const providerId = tool.provider_id;
       const projectId = ensureProject(session);
       const sessionSourceId = stableId("session-source", [
-        session.tool.id,
+        toolId,
         session.sourceFile,
         session.externalId ?? session.title
       ]);
@@ -259,7 +291,7 @@ export function importSessions(
         [
           sessionId,
           sessionSourceId,
-          session.tool.id,
+          toolId,
           projectId,
           session.startedAt?.getTime() ?? null,
           session.endedAt?.getTime() ?? null,
@@ -277,7 +309,9 @@ export function importSessions(
         const model = ensureModel(modelProviderId, interaction.modelName);
         const tokens = normalizeTokens(interaction, modelProviderId);
         const sourceCost =
-          typeof interaction.costUsd === "number" && Number.isFinite(interaction.costUsd)
+          typeof interaction.costUsd === "number" &&
+          Number.isFinite(interaction.costUsd) &&
+          interaction.costUsd >= 0
             ? interaction.costUsd
             : null;
         const calculatedCost = calculateInteractionCost(tokens, {
@@ -338,6 +372,12 @@ export function importSessions(
                     tokenizerFamily: tokens.estimate.tokenizerFamily
                   }
                 : undefined,
+              ...(sourceCost != null
+                ? {
+                    sourceCost,
+                    costSource: "source-history"
+                  }
+                : {}),
               costStatus: cost.status,
               costExplanation: cost.explanation
             })

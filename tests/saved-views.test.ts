@@ -78,4 +78,36 @@ describe("saved local views", () => {
       sqlite.prepare("SELECT COUNT(*) AS count FROM saved_views").get()
     ).toEqual({ count: 0 });
   });
+
+  it("handles malformed and partially corrupt filters JSON stored in SQLite", async () => {
+    const { getSavedViews, saveSavedView, sqlite } = await loadSavedViews();
+
+    const malformed = saveSavedView({ name: "Malformed", filters: { tool: "Codex CLI" } });
+    const nonObject = saveSavedView({ name: "NonObject", filters: { tool: "Codex CLI" } });
+    const invalidEnum = saveSavedView({ name: "InvalidEnum", filters: { cost: "unknown" } });
+    const partial = saveSavedView({ name: "Partial", filters: { tool: "Codex CLI" } });
+
+    sqlite.prepare("UPDATE saved_views SET filters = ? WHERE id = ?").run("{bad", malformed.id);
+    sqlite.prepare("UPDATE saved_views SET filters = ? WHERE id = ?").run("[]", nonObject.id);
+    sqlite
+      .prepare("UPDATE saved_views SET filters = ? WHERE id = ?")
+      .run(JSON.stringify({ cost: "broken" }), invalidEnum.id);
+    sqlite
+      .prepare("UPDATE saved_views SET filters = ? WHERE id = ?")
+      .run(
+        JSON.stringify({
+          tool: "Codex CLI",
+          unknownKey: "ignored",
+          highCost: "yes",
+          model: { nested: true }
+        }),
+        partial.id
+      );
+
+    const custom = getSavedViews().custom;
+    expect(custom.find((v) => v.id === malformed.id)?.filters).toEqual({});
+    expect(custom.find((v) => v.id === nonObject.id)?.filters).toEqual({});
+    expect(custom.find((v) => v.id === invalidEnum.id)?.filters).toEqual({});
+    expect(custom.find((v) => v.id === partial.id)?.filters).toEqual({ tool: "Codex CLI" });
+  });
 });

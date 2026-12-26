@@ -41,8 +41,7 @@ export function resolveSinceFilter(
 
   if (normalized === "yesterday") {
     const today = startOfDay(now);
-    const yesterday = new Date(today);
-    yesterday.setDate(today.getDate() - 1);
+    const yesterday = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1);
     return {
       label: "Since yesterday",
       filters: { from: yesterday.getTime(), to: undefined }

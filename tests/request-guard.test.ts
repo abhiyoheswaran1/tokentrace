@@ -90,6 +90,63 @@ describe("evaluateRequestGuard", () => {
       );
     });
 
+    it("blocks cross-origin writes from a different loopback port, host, or scheme when Sec-Fetch-Site is absent", () => {
+      for (const origin of [
+        "http://127.0.0.1:8080",
+        "http://localhost:8080",
+        "http://localhost:3030",
+        "https://127.0.0.1:3030",
+        "null"
+      ]) {
+        expectBlocked(
+          evaluateRequestGuard(
+            {
+              method: "POST",
+              host: LOOPBACK,
+              origin
+            },
+            {}
+          ),
+          403
+        );
+      }
+    });
+
+    it("allows writes whose Origin matches Host when Sec-Fetch-Site is absent", () => {
+      expect(
+        evaluateRequestGuard(
+          {
+            method: "POST",
+            host: LOOPBACK,
+            origin: "http://127.0.0.1:3030"
+          },
+          {}
+        )
+      ).toEqual({ ok: true });
+
+      expect(
+        evaluateRequestGuard(
+          {
+            method: "POST",
+            host: "127.0.0.1:80",
+            origin: "http://127.0.0.1"
+          },
+          {}
+        )
+      ).toEqual({ ok: true });
+
+      expect(
+        evaluateRequestGuard(
+          {
+            method: "POST",
+            host: "127.0.0.1",
+            origin: "http://127.0.0.1:80"
+          },
+          {}
+        )
+      ).toEqual({ ok: true });
+    });
+
     it("does not apply CSRF checks to safe methods", () => {
       for (const method of ["GET", "HEAD", "OPTIONS"]) {
         expect(
