@@ -32,7 +32,30 @@ export type RunScanOptions = {
 
 export type { RunScanResult } from "./scan-results";
 
+let activeScanCount = 0;
+let scanLock: Promise<void> = Promise.resolve();
+
+export function isScanInFlight() {
+  return activeScanCount > 0;
+}
+
 export async function runScan(options: RunScanOptions = {}): Promise<RunScanResult> {
+  activeScanCount += 1;
+  const previous = scanLock;
+  let release!: () => void;
+  scanLock = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await previous;
+  try {
+    return await executeScan(options);
+  } finally {
+    activeScanCount -= 1;
+    release();
+  }
+}
+
+async function executeScan(options: RunScanOptions = {}): Promise<RunScanResult> {
   const settings = getAppSettings();
   const explicitFolders = options.folders ?? [];
   const roots =

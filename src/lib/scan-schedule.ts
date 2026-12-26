@@ -29,10 +29,12 @@ export function normalizeScanSchedule(value: unknown): ScanSchedule {
     mode,
     retentionRuns:
       Number.isFinite(parsedRetention) && parsedRetention > 0
-        ? Math.min(500, Math.round(parsedRetention))
+        ? Math.max(1, Math.min(500, Math.round(parsedRetention)))
         : 30,
     lastScheduledScanAt:
-      typeof object.lastScheduledScanAt === "string" ? object.lastScheduledScanAt : null,
+      typeof object.lastScheduledScanAt === "string" && !Number.isNaN(Date.parse(object.lastScheduledScanAt))
+        ? object.lastScheduledScanAt
+        : null,
     lastScheduledScanStatus:
       object.lastScheduledScanStatus === "success" ||
       object.lastScheduledScanStatus === "warning" ||
@@ -46,7 +48,8 @@ export function normalizeScanSchedule(value: unknown): ScanSchedule {
 
 export function isScanDue(schedule: ScanSchedule, lastScanAt: Date | null, now = new Date()) {
   if (schedule.mode === "manual") return false;
-  if (!lastScanAt) return true;
+  if (Number.isNaN(now.getTime())) return false;
+  if (!lastScanAt || Number.isNaN(lastScanAt.getTime())) return true;
   const elapsed = now.getTime() - lastScanAt.getTime();
   if (schedule.mode === "on-open") return elapsed > 5 * 60 * 1000;
   if (schedule.mode === "hourly") return elapsed >= 60 * 60 * 1000;

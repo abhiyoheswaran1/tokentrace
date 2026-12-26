@@ -123,7 +123,8 @@ function zeroImportExplanation(counts: ScanDiffCounts) {
 }
 
 function buildFromRunsAndFiles(scanRuns: ScanRunRow[], scanFiles: ScanHealthFile[]): ScanDiff {
-  const [latest, previous] = sortScanRuns(scanRuns);
+  const completedRuns = scanRuns.filter((run) => run.completedAt != null);
+  const [latest, previous] = sortScanRuns(completedRuns);
   const current = latest
     ? countsFromStatusCounts(latest, statusCounts(scanFiles.filter((file) => file.scanRunId === latest.id)))
     : { ...emptyCounts };
@@ -173,6 +174,7 @@ function buildFromDatabase(): ScanDiff {
       `SELECT id, started_at AS startedAt, completed_at AS completedAt,
         files_scanned AS filesScanned, records_imported AS recordsImported
        FROM scan_runs
+       WHERE completed_at IS NOT NULL
        ORDER BY started_at DESC, completed_at DESC, id DESC
        LIMIT 2`
     ).all() as ScanRunRow[];
