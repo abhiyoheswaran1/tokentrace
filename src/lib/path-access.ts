@@ -62,7 +62,7 @@ export async function getAllowedReadRoots(extraRoots: string[] = []): Promise<st
 function isWithinRoot(target: string, root: string): boolean {
   if (target === root) return true;
   const rel = path.relative(root, target);
-  return rel !== "" && !rel.startsWith("..") && !path.isAbsolute(rel);
+  return rel !== "" && rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
 }
 
 /**
@@ -78,13 +78,33 @@ export async function resolveReadablePath(
   if (!expanded) {
     throw new PathAccessError("invalid", "A file path is required.");
   }
+  if (expanded.includes("\0")) {
+    throw new PathAccessError("invalid", "File path must not contain null bytes.");
+  }
   if (!path.isAbsolute(expanded)) {
     throw new PathAccessError("invalid", "File path must be absolute.");
   }
 
-  const real = await realpathOrNull(expanded);
-  if (!real) {
-    throw new PathAccessError("not_found", `File not found: ${expanded}`);
+  let real: string;
+  try {
+    real = await fs.realpath(expanded);
+  } catch (error) {
+    const code = error && typeof error === "object" && "code" in error ? error.code : undefined;
+    if (code === "EACCES" || code === "EPERM") {
+      throw new PathAccessError("forbidden", "Permission denied while resolving path.");
+    }
+    if (code === "ENOENT" || code === "ENOTDIR") {
+      throw new PathAccessError("not_found", `File not found: ${expanded}`);
+    }
+    if (
+      code === "ERR_INVALID_ARG_VALUE" ||
+      code === "EINVAL" ||
+      code === "ENAMETOOLONG" ||
+      code === "ELOOP"
+    ) {
+      throw new PathAccessError("invalid", "Invalid file path.");
+    }
+    throw error;
   }
 
   const roots = await getAllowedReadRoots(options.extraRoots);
