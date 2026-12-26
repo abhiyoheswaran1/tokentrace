@@ -78,21 +78,43 @@ function toReport(row: Row): StoredSavedReport {
 
 function safeParseParams(value: string): StoredSavedReportParams {
   try {
-    const parsed = JSON.parse(value);
-    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
+    const parsed: unknown = JSON.parse(value);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return {};
+    }
+    const sanitized: StoredSavedReportParams = {};
+    for (const key of Object.keys(parsed)) {
+      if (!ALLOWED_PARAM_KEYS.has(key)) continue;
+      const entry = (parsed as Record<string, unknown>)[key];
+      if (
+        typeof entry === "string" ||
+        typeof entry === "boolean" ||
+        (typeof entry === "number" && Number.isFinite(entry))
+      ) {
+        sanitized[key] = entry;
+      }
+    }
+    return sanitized;
   } catch {
     return {};
   }
 }
 
 function validateParams(params: StoredSavedReportParams) {
+  if (!params || typeof params !== "object" || Array.isArray(params)) {
+    throw new Error("saved report: params must be a plain object");
+  }
   for (const key of Object.keys(params)) {
     if (!ALLOWED_PARAM_KEYS.has(key)) {
       throw new Error(`saved report: unsupported param ${key}`);
     }
     const value = params[key];
-    if (typeof value !== "string" && typeof value !== "number" && typeof value !== "boolean") {
-      throw new Error(`saved report: param ${key} must be a string, number, or boolean`);
+    if (
+      typeof value !== "string" &&
+      typeof value !== "boolean" &&
+      (typeof value !== "number" || !Number.isFinite(value))
+    ) {
+      throw new Error(`saved report: param ${key} must be a string, finite number, or boolean`);
     }
   }
 }
@@ -111,7 +133,7 @@ export function createSavedReport(input: CreateSavedReportInput): StoredSavedRep
     throw new Error(`saved report: unsupported format ${input.format}`);
   }
 
-  const params = input.params ?? {};
+  const params = input.params === undefined ? {} : input.params;
   validateParams(params);
 
   const nameLower = name.toLowerCase();

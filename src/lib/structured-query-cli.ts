@@ -52,7 +52,7 @@ function valueOf(arg: string, next: string | undefined): { value: string; consum
     if (!value) throw new Error(`Missing value for ${arg.slice(0, eq)}`);
     return { value, consumedNext: false };
   }
-  if (next == null || next.startsWith("-")) {
+  if (!next || next.startsWith("-")) {
     throw new Error(`Missing value for ${arg}`);
   }
   return { value: next, consumedNext: true };

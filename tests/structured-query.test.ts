@@ -24,6 +24,7 @@ async function loadModule() {
 }
 
 afterEach(async () => {
+  vi.useRealTimers();
   activeSqlite?.close();
   activeSqlite = null;
   delete process.env.TOKENTRACE_DB;
@@ -131,6 +132,109 @@ describe("runStructuredQuery — validation", () => {
 
     expect(() => runStructuredQuery({ groupBy: "model", metric: "cost", topN: 0 })).toThrow();
     expect(() => runStructuredQuery({ groupBy: "model", metric: "cost", topN: 1000 })).toThrow();
+  });
+
+  it("rejects non-object range and filters and non-string filter fields with Error (not TypeError)", async () => {
+    const { runStructuredQuery } = await loadModule();
+
+    for (const badRange of ["7d", 123, []]) {
+      try {
+        runStructuredQuery({ groupBy: "model", metric: "cost", range: badRange as any });
+        expect.unreachable("Expected range validation error");
+      } catch (err) {
+        expect(err).toBeInstanceOf(Error);
+        expect(err).not.toBeInstanceOf(TypeError);
+        expect((err as Error).message).toBe("range must be an object.");
+      }
+    }
+
+    for (const badFilters of ["gpt-5", 123, []]) {
+      try {
+        runStructuredQuery({ groupBy: "model", metric: "cost", filters: badFilters as any });
+        expect.unreachable("Expected filters validation error");
+      } catch (err) {
+        expect(err).toBeInstanceOf(Error);
+        expect(err).not.toBeInstanceOf(TypeError);
+        expect((err as Error).message).toBe("filters must be an object.");
+      }
+    }
+
+    for (const key of ["model", "tool", "project"] as const) {
+      try {
+        runStructuredQuery({
+          groupBy: "model",
+          metric: "cost",
+          filters: { [key]: 123 } as any
+        });
+        expect.unreachable(`Expected filters.${key} validation error`);
+      } catch (err) {
+        expect(err).toBeInstanceOf(Error);
+        expect(err).not.toBeInstanceOf(TypeError);
+        expect((err as Error).message).toBe(`filters.${key} must be a string.`);
+      }
+    }
+  });
+});
+
+describe("runStructuredQuery — DST preset windows", () => {
+  it("computes calendar-day 7d bounds across spring-forward and fall-back transitions", async () => {
+    const originalTz = process.env.TZ;
+    process.env.TZ = "America/New_York";
+    vi.useFakeTimers();
+
+    try {
+      const { runStructuredQuery, sqlite } = await loadModule();
+      sqlite.prepare("INSERT INTO providers (id, name, type) VALUES ('openai', 'OpenAI', 'llm-provider')").run();
+      sqlite.prepare("INSERT INTO tools (id, provider_id, name) VALUES ('codex-cli', 'openai', 'Codex CLI')").run();
+      sqlite
+        .prepare("INSERT INTO models (id, provider_id, name, input_token_price, output_token_price, currency) VALUES ('gpt-5', 'openai', 'gpt-5', 1, 2, 'USD')")
+        .run();
+      sqlite
+        .prepare("INSERT INTO sessions (id, source_id, tool_id, source_file) VALUES ('s-dst', 's-dst-src', 'codex-cli', '/tmp/dst.jsonl')")
+        .run();
+
+      const insert = sqlite.prepare(
+        `INSERT INTO interactions
+          (id, source_id, session_id, timestamp, role, model_id, total_tokens, input_tokens, output_tokens, token_confidence, cost)
+         VALUES (?, ?, 's-dst', ?, 'assistant', 'gpt-5', 100, 50, 50, 'exact', 0.1)`
+      );
+
+      // Spring-forward in America/New_York is 2026-03-08 (23-hour day).
+      // On 2026-03-10, "7d" should start at 2026-03-04 00:00:00 local (excluding 2026-03-03 23:30:00).
+      vi.setSystemTime(new Date(2026, 2, 10, 12, 0, 0));
+      insert.run("sf-before", "sf-before-src", new Date(2026, 2, 3, 23, 30, 0).getTime());
+      insert.run("sf-start", "sf-start-src", new Date(2026, 2, 4, 0, 0, 0).getTime());
+
+      const springResult = runStructuredQuery({
+        groupBy: "day",
+        metric: "interactions",
+        range: { preset: "7d" }
+      });
+      expect(springResult.range.from).toBe("2026-03-04");
+      expect(springResult.range.to).toBe("2026-03-11");
+      expect(springResult.rows.map((r) => r.group)).toEqual(["2026-03-04"]);
+
+      // Fall-back in America/New_York is 2026-11-01 (25-hour day).
+      // On 2026-11-03, "7d" should start at 2026-10-28 00:00:00 local (including 2026-10-28 00:30:00).
+      vi.setSystemTime(new Date(2026, 10, 3, 12, 0, 0));
+      insert.run("fb-early", "fb-early-src", new Date(2026, 9, 28, 0, 30, 0).getTime());
+
+      const fallResult = runStructuredQuery({
+        groupBy: "day",
+        metric: "interactions",
+        range: { preset: "7d" }
+      });
+      expect(fallResult.range.from).toBe("2026-10-28");
+      expect(fallResult.range.to).toBe("2026-11-04");
+      expect(fallResult.rows.map((r) => r.group)).toEqual(["2026-10-28"]);
+    } finally {
+      vi.useRealTimers();
+      if (originalTz === undefined) {
+        delete process.env.TZ;
+      } else {
+        process.env.TZ = originalTz;
+      }
+    }
   });
 });
 
