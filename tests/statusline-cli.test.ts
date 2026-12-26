@@ -85,6 +85,166 @@ describe("statusline CLI safety", () => {
     expect(result.stdout).toContain("\"command\": \"tokentrace statusline claude\"");
   });
 
+  it("prints help for statusline setup claude --help without touching TOKENTRACE_HOME", async () => {
+    const blockedHome = await tempPath("not-a-directory");
+    await fs.writeFile(blockedHome, "blocked");
+
+    const result = spawnSync(
+      process.execPath,
+      ["bin/tokentrace.js", "statusline", "setup", "claude", "--help"],
+      {
+        cwd: process.cwd(),
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          TOKENTRACE_HOME: blockedHome,
+          TOKENTRACE_DB: path.join(blockedHome, "tokentrace.db"),
+          DATABASE_URL: `file:${path.join(blockedHome, "tokentrace.db")}`
+        }
+      }
+    );
+
+    expect(result.status).toBe(0);
+    expect(result.stderr).toBe("");
+    expect(result.stdout).toContain("Usage:");
+    expect(result.stdout).toContain("tokentrace statusline setup claude");
+    expect(result.stdout).not.toContain("\"statusLine\"");
+  });
+
+  it("rejects unknown options on statusline setup claude", async () => {
+    const blockedHome = await tempPath("not-a-directory");
+    await fs.writeFile(blockedHome, "blocked");
+
+    const result = spawnSync(
+      process.execPath,
+      ["bin/tokentrace.js", "statusline", "setup", "claude", "--bogus"],
+      {
+        cwd: process.cwd(),
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          TOKENTRACE_HOME: blockedHome,
+          TOKENTRACE_DB: path.join(blockedHome, "tokentrace.db"),
+          DATABASE_URL: `file:${path.join(blockedHome, "tokentrace.db")}`
+        }
+      }
+    );
+
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain("Unknown option: --bogus");
+  });
+
+  it("prints usage for reset --help without creating or touching TOKENTRACE_HOME", async () => {
+    const missingHome = await tempPath("missing-home");
+
+    const result = spawnSync(process.execPath, ["bin/tokentrace.js", "reset", "--help"], {
+      cwd: process.cwd(),
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        TOKENTRACE_HOME: missingHome,
+        TOKENTRACE_DB: path.join(missingHome, "tokentrace.db"),
+        DATABASE_URL: `file:${path.join(missingHome, "tokentrace.db")}`
+      }
+    });
+
+    expect(result.status).toBe(0);
+    expect(result.stderr).toBe("");
+    expect(result.stdout).toContain("Usage: tokentrace reset");
+    await expect(fs.stat(missingHome)).rejects.toThrow();
+  });
+
+  it("rejects unknown options on reset before touching the database", async () => {
+    const missingHome = await tempPath("missing-home");
+
+    const result = spawnSync(process.execPath, ["bin/tokentrace.js", "reset", "--bogus"], {
+      cwd: process.cwd(),
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        TOKENTRACE_HOME: missingHome,
+        TOKENTRACE_DB: path.join(missingHome, "tokentrace.db"),
+        DATABASE_URL: `file:${path.join(missingHome, "tokentrace.db")}`
+      }
+    });
+
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain("Unknown option: --bogus");
+    await expect(fs.stat(missingHome)).rejects.toThrow();
+  });
+
+  it("prints help for repair and report subcommand forms without touching databases", async () => {
+    const missingHome = await tempPath("missing-home");
+    const defaultDb = path.join(process.cwd(), ".tokentrace", "tokentrace.db");
+    const defaultDbExistedBefore = await fs
+      .stat(defaultDb)
+      .then(() => true)
+      .catch(() => false);
+    const env = {
+      ...process.env,
+      TOKENTRACE_HOME: missingHome,
+      TOKENTRACE_DB: path.join(missingHome, "tokentrace.db"),
+      DATABASE_URL: `file:${path.join(missingHome, "tokentrace.db")}`
+    };
+
+    const cases: Array<{ args: string[]; expected: string }> = [
+      { args: ["repair", "set-parser", "/tmp/x", "--help"], expected: "tokentrace repair set-parser" },
+      { args: ["repair", "--json", "--help"], expected: "tokentrace repair [--json]" },
+      { args: ["report", "--list-saved", "--help"], expected: "Usage: tokentrace report" },
+      { args: ["report", "--saved", "weekly", "--help"], expected: "Usage: tokentrace report" }
+    ];
+
+    for (const testCase of cases) {
+      const result = spawnSync(process.execPath, ["bin/tokentrace.js", ...testCase.args], {
+        cwd: process.cwd(),
+        encoding: "utf8",
+        env
+      });
+
+      expect(result.status, JSON.stringify(testCase.args) + ": " + result.stderr).toBe(0);
+      expect(result.stderr).toBe("");
+      expect(result.stdout).toContain(testCase.expected);
+    }
+
+    await expect(fs.stat(missingHome)).rejects.toThrow();
+    const defaultDbExistsAfter = await fs
+      .stat(defaultDb)
+      .then(() => true)
+      .catch(() => false);
+    expect(defaultDbExistsAfter).toBe(defaultDbExistedBefore);
+  });
+
+  it("does not treat -h after -- or as a flag value as a help short-circuit", async () => {
+    const blockedHome = await tempPath("not-a-directory");
+    await fs.writeFile(blockedHome, "blocked");
+    const env = {
+      ...process.env,
+      TOKENTRACE_HOME: blockedHome,
+      TOKENTRACE_DB: path.join(blockedHome, "tokentrace.db"),
+      DATABASE_URL: `file:${path.join(blockedHome, "tokentrace.db")}`
+    };
+
+    const afterDoubleDash = spawnSync(process.execPath, ["bin/tokentrace.js", "scan", "--", "-h"], {
+      cwd: process.cwd(),
+      encoding: "utf8",
+      env
+    });
+    expect(afterDoubleDash.status).not.toBe(0);
+    expect(afterDoubleDash.stdout).not.toContain("Usage: tokentrace scan");
+
+    const asFlagValue = spawnSync(
+      process.execPath,
+      ["bin/tokentrace.js", "repair", "set-parser", "/tmp/x", "--note", "-h"],
+      {
+        cwd: process.cwd(),
+        encoding: "utf8",
+        env
+      }
+    );
+    expect(asFlagValue.status).not.toBe(0);
+    expect(asFlagValue.stdout).not.toContain("Usage:");
+  });
+
   it("treats piped Claude statusLine JSON as status-line input instead of starting the dashboard", async () => {
     const blockedHome = await tempPath("not-a-directory");
     await fs.writeFile(blockedHome, "blocked");

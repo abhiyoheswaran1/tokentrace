@@ -17,6 +17,18 @@ function fail(message: string): never {
   process.exit(1);
 }
 
+function hasHelpFlag(argv: readonly string[], valueFlags: ReadonlySet<string> = new Set()): boolean {
+  for (let index = 0; index < argv.length; index += 1) {
+    const arg = argv[index];
+    if (arg === "--") return false;
+    if (arg === "--help" || arg === "-h") return true;
+    if (arg !== undefined && valueFlags.has(arg)) {
+      index += 1;
+    }
+  }
+  return false;
+}
+
 if (args[0] === "--help" || args[0] === "-h") {
   console.log(HELP);
   process.exit(0);
@@ -163,6 +175,11 @@ if (args[0] === "auto-classify") {
 }
 
 if (args[0] === "set-parser" || args[0] === "clear-parser") {
+  const valueFlags = args[0] === "set-parser" ? new Set(["--parser", "--note"]) : new Set<string>();
+  if (hasHelpFlag(args.slice(1), valueFlags)) {
+    console.log(HELP);
+    process.exit(0);
+  }
   const { parseParserOverrideArgs, runParserOverrideAction } = await import(
     "@/src/lib/parser-overrides-cli"
   );
@@ -177,8 +194,13 @@ if (args[0] === "set-parser" || args[0] === "clear-parser") {
 
 function parseArgs(argv: string[]) {
   let json = false;
+  let help = false;
 
   for (const arg of argv) {
+    if (arg === "--help" || arg === "-h") {
+      help = true;
+      continue;
+    }
     if (arg === "--json") {
       json = true;
       continue;
@@ -189,10 +211,14 @@ function parseArgs(argv: string[]) {
     fail(`Unknown argument: ${arg}`);
   }
 
-  return { json };
+  return { json, help };
 }
 
 const options = parseArgs(args);
+if (options.help) {
+  console.log(HELP);
+  process.exit(0);
+}
 const { buildUnknownCostRepairReport } = await import("@/src/lib/unknown-cost-repair");
 const workbench = buildUnknownCostRepairReport();
 
