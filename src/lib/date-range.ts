@@ -39,9 +39,7 @@ function startOfDay(date: Date) {
 }
 
 function addDays(date: Date, days: number) {
-  const next = new Date(date);
-  next.setDate(next.getDate() + days);
-  return next;
+  return new Date(date.getFullYear(), date.getMonth(), date.getDate() + days);
 }
 
 function inputValue(date: Date | null) {

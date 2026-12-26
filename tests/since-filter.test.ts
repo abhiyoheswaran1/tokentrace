@@ -43,4 +43,21 @@ describe("since filter", () => {
       "Unsupported --since value"
     );
   });
+
+  it("keeps yesterday at local midnight across midnight spring-forward transitions", () => {
+    const previousTz = process.env.TZ;
+    process.env.TZ = "America/Havana";
+    try {
+      const springForwardNoon = new Date(2026, 2, 8, 12);
+      const resolved = resolveSinceFilter("yesterday", { now: springForwardNoon });
+      const from = new Date(resolved.filters.from as number);
+
+      expect([from.getFullYear(), from.getMonth() + 1, from.getDate(), from.getHours(), from.getMinutes(), from.getSeconds()]).toEqual([
+        2026, 3, 7, 0, 0, 0
+      ]);
+    } finally {
+      if (previousTz === undefined) delete process.env.TZ;
+      else process.env.TZ = previousTz;
+    }
+  });
 });
