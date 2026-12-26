@@ -693,6 +693,66 @@ describe("unknown cost repair state", () => {
       status: "resolved",
       notes: "Backfilled pricing."
     });
+
+    // Reopening a migrated review and clearing notes must survive subsequent startups / migrations.
+    saveUnknownCostReview({
+      key: "missing-pricing:Anthropic:claude-old",
+      status: "unresolved",
+      notes: ""
+    });
+
+    const reloaded = await loadRepair(dbPath);
+    expect(reloaded.getUnknownCostReview("missing-pricing:Anthropic:claude-old")).toMatchObject({
+      sourceFile: "/tmp/claude/old.jsonl",
+      model: "claude-old",
+      cause: "missing-pricing",
+      status: "unresolved",
+      notes: ""
+    });
+  });
+
+  it("rolls back the entire migration atomically if backfill fails", async () => {
+    const dbPath = await createTempDbPath();
+    const sqlite = new Database(dbPath);
+    sqlite.exec(`
+      CREATE TABLE unknown_cost_reviews (
+        key TEXT PRIMARY KEY,
+        state TEXT NOT NULL DEFAULT 'unresolved',
+        note TEXT NOT NULL DEFAULT '',
+        updated_at INTEGER NOT NULL DEFAULT 1700000000000
+      );
+      INSERT INTO unknown_cost_reviews (key, state, note, updated_at)
+      VALUES ('missing-pricing:Anthropic:claude-old', 'ignored', 'Already reviewed.', 1700000000000);
+      CREATE TRIGGER fail_review_backfill
+      BEFORE UPDATE ON unknown_cost_reviews
+      BEGIN
+        SELECT RAISE(ABORT, 'simulated backfill failure');
+      END;
+    `);
+
+    const { applyMigrations } = await import("@/src/db/migrate-core");
+    expect(() => applyMigrations(sqlite)).toThrow("simulated backfill failure");
+
+    const columns = sqlite
+      .prepare("PRAGMA table_info(unknown_cost_reviews)")
+      .all() as Array<{ name: string }>;
+    expect(columns.map((column) => column.name)).toEqual(["key", "state", "note", "updated_at"]);
+
+    const row = sqlite
+      .prepare("SELECT key, state, note, updated_at FROM unknown_cost_reviews WHERE key = ?")
+      .get("missing-pricing:Anthropic:claude-old");
+    expect(row).toEqual({
+      key: "missing-pricing:Anthropic:claude-old",
+      state: "ignored",
+      note: "Already reviewed.",
+      updated_at: 1700000000000
+    });
+
+    const providersTable = sqlite
+      .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'providers'")
+      .get();
+    expect(providersTable).toBeUndefined();
+    sqlite.close();
   });
 
   it("applies bulk review actions to unresolved repair groups", async () => {
