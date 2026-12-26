@@ -1,4 +1,4 @@
-import { parseCauseFromKey, parseModelFromKey, parseRepairKey } from "@/src/lib/unknown-cost-repair/keys";
+import { legacyRepairKey, parseCauseFromKey, parseModelFromKey, parseRepairKey } from "@/src/lib/unknown-cost-repair/keys";
 import {
   bulkUpdateUnknownCostRepairsWithResolver,
   markUnknownCostRepairIgnoredWithResolver,
@@ -11,7 +11,7 @@ import type {
   UnknownCostRepairStatus,
   UnknownCostReviewState
 } from "@/src/lib/unknown-cost-repair/types";
-import { findWorkbenchGroupByKey } from "@/src/lib/unknown-cost-repair/workbench";
+import { buildUnknownCostRepairWorkbench, findWorkbenchGroupByKey } from "@/src/lib/unknown-cost-repair/workbench";
 
 export type {
   UnknownCostRepairAction,
@@ -46,16 +46,7 @@ export {
   type UnknownCostRepairReport
 } from "@/src/lib/unknown-cost-repair/workbench";
 
-function fallbackMetadataForKey(key: string): UnknownCostRepairMetadata {
-  const group = findWorkbenchGroupByKey(key);
-  if (group) {
-    return {
-      sourceFile: group.sourceFile,
-      model: group.model,
-      cause: group.cause
-    };
-  }
-
+function parsedFallbackMetadataForKey(key: string): UnknownCostRepairMetadata {
   const parsed = parseRepairKey(key);
   if (parsed) {
     return {
@@ -70,6 +61,19 @@ function fallbackMetadataForKey(key: string): UnknownCostRepairMetadata {
     model: parseModelFromKey(key),
     cause: parseCauseFromKey(key)
   };
+}
+
+function fallbackMetadataForKey(key: string): UnknownCostRepairMetadata {
+  const group = findWorkbenchGroupByKey(key);
+  if (group) {
+    return {
+      sourceFile: group.sourceFile,
+      model: group.model,
+      cause: group.cause
+    };
+  }
+
+  return parsedFallbackMetadataForKey(key);
 }
 
 const repairMetadataResolver: UnknownCostRepairMetadataResolver = fallbackMetadataForKey;
@@ -100,5 +104,26 @@ export function bulkUpdateUnknownCostRepairs(input: {
   status: UnknownCostRepairStatus;
   notes?: string;
 }) {
-  return bulkUpdateUnknownCostRepairsWithResolver(input, repairMetadataResolver);
+  const hasKeys = input.keys.some((key) => typeof key === "string" && key.trim());
+  const metadataByKey = new Map<string, UnknownCostRepairMetadata>();
+  if (hasKeys) {
+    const groups = buildUnknownCostRepairWorkbench().groups;
+    for (const group of groups) {
+      metadataByKey.set(legacyRepairKey(group), {
+        sourceFile: group.sourceFile,
+        model: group.model,
+        cause: group.cause
+      });
+    }
+    for (const group of groups) {
+      metadataByKey.set(group.key, {
+        sourceFile: group.sourceFile,
+        model: group.model,
+        cause: group.cause
+      });
+    }
+  }
+  const batchResolver: UnknownCostRepairMetadataResolver = (key) =>
+    metadataByKey.get(key) ?? parsedFallbackMetadataForKey(key);
+  return bulkUpdateUnknownCostRepairsWithResolver(input, batchResolver);
 }

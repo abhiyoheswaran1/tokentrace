@@ -792,4 +792,68 @@ describe("unknown cost repair state", () => {
       notes: "Bulk parser review"
     });
   });
+
+  it("bulk updates multiple keys with preserved metadata and a single workbench lookup", async () => {
+    const { buildUnknownCostRepairWorkbench, bulkUpdateUnknownCostRepairs, getUnknownCostReview, sqlite } =
+      await loadRepair();
+    const prepared = await import("@/src/db/prepared");
+
+    sqlite.prepare("INSERT INTO providers (id, name, type) VALUES ('openai', 'OpenAI', 'llm-provider')").run();
+    sqlite.prepare("INSERT INTO tools (id, provider_id, name) VALUES ('codex', 'openai', 'Codex CLI')").run();
+    sqlite
+      .prepare(
+        `INSERT INTO models (id, provider_id, name, input_token_price, output_token_price, currency)
+         VALUES
+          ('m1', 'openai', 'gpt-gap-1', NULL, NULL, 'USD'),
+          ('m2', 'openai', 'gpt-gap-2', NULL, NULL, 'USD'),
+          ('m3', 'openai', 'gpt-gap-3', NULL, NULL, 'USD')`
+      )
+      .run();
+    sqlite
+      .prepare(
+        `INSERT INTO sessions (id, source_id, tool_id, started_at, title, source_file)
+         VALUES
+          ('s1', 'src-1', 'codex', 10, 'S1', '/tmp/s1.jsonl'),
+          ('s2', 'src-2', 'codex', 20, 'S2', '/tmp/s2.jsonl'),
+          ('s3', 'src-3', 'codex', 30, 'S3', '/tmp/s3.jsonl')`
+      )
+      .run();
+    sqlite
+      .prepare(
+        `INSERT INTO interactions
+          (id, source_id, session_id, role, model_id, input_tokens, output_tokens, total_tokens, token_confidence, cost)
+         VALUES
+          ('i1', 'is1', 's1', 'assistant', 'm1', 10, 5, 15, 'exact', NULL),
+          ('i2', 'is2', 's2', 'assistant', 'm2', 10, 5, 15, 'exact', NULL),
+          ('i3', 'is3', 's3', 'assistant', 'm3', 10, 5, 15, 'exact', NULL)`
+      )
+      .run();
+
+    const groups = buildUnknownCostRepairWorkbench().groups;
+    expect(groups).toHaveLength(3);
+
+    const prepareSpy = vi.spyOn(prepared, "prepareCached");
+    const result = bulkUpdateUnknownCostRepairs({
+      keys: groups.map((group) => group.key),
+      status: "ignored",
+      notes: "Batch ignored"
+    });
+
+    const workbenchQueryCalls = prepareSpy.mock.calls.filter(([sql]) =>
+      String(sql).includes("interactions_cost_repair_idx")
+    );
+    expect(workbenchQueryCalls).toHaveLength(1);
+    expect(result.updated).toBe(3);
+
+    for (const group of groups) {
+      expect(getUnknownCostReview(group.key)).toMatchObject({
+        key: group.key,
+        sourceFile: group.sourceFile,
+        model: group.model,
+        cause: group.cause,
+        status: "ignored",
+        notes: "Batch ignored"
+      });
+    }
+  });
 });

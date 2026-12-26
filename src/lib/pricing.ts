@@ -1,6 +1,7 @@
 import { sqlite } from "@/src/db/client";
 import { recalculateInteractionCosts } from "@/src/lib/cost-recalculation";
-import { buildUnknownCostRepairWorkbench, saveUnknownCostReview } from "@/src/lib/unknown-cost-repair";
+import { buildUnknownCostRepairWorkbench } from "@/src/lib/unknown-cost-repair";
+import { saveUnknownCostReviewWithResolver } from "@/src/lib/unknown-cost-repair/reviews";
 import {
   buildRepairDelta,
   snapshotRepairWorkbench,
@@ -130,13 +131,28 @@ export function upsertPricing(input: {
     beforeRepair,
     snapshotRepairWorkbench(buildUnknownCostRepairWorkbench())
   );
-  for (const group of repairDelta.resolvedGroups) {
-    const notes = "Resolved after pricing update recalculated local interaction costs.";
-    saveUnknownCostReview({
-      key: group.key,
-      status: "resolved",
-      notes
+  if (repairDelta.resolvedGroups.length) {
+    const transaction = sqlite.transaction(() => {
+      for (const group of repairDelta.resolvedGroups) {
+        const notes = "Resolved after pricing update recalculated local interaction costs.";
+        saveUnknownCostReviewWithResolver(
+          {
+            key: group.key,
+            sourceFile: group.sourceFile,
+            model: group.model,
+            cause: group.cause,
+            status: "resolved",
+            notes
+          },
+          () => ({
+            sourceFile: group.sourceFile,
+            model: group.model,
+            cause: group.cause
+          })
+        );
+      }
     });
+    transaction();
   }
 
   return {

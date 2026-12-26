@@ -1,5 +1,5 @@
 import { asc, eq } from "drizzle-orm";
-import { db } from "@/src/db/client";
+import { db, sqlite } from "@/src/db/client";
 import { unknownCostReviews } from "@/src/db/schema";
 import { parseCauseFromKey, parseModelFromKey, parseRepairKey } from "@/src/lib/unknown-cost-repair/keys";
 import type {
@@ -162,13 +162,16 @@ export function bulkUpdateUnknownCostRepairsWithResolver(
   resolveMetadata?: UnknownCostRepairMetadataResolver
 ) {
   const uniqueKeys = Array.from(new Set(input.keys.filter((key) => typeof key === "string" && key.trim())));
-  const reviews = uniqueKeys.map((key) =>
-    saveUnknownCostReviewWithResolver({
-      key,
-      status: input.status,
-      notes: input.notes
-    }, resolveMetadata)
+  const runBatch = sqlite.transaction(() =>
+    uniqueKeys.map((key) =>
+      saveUnknownCostReviewWithResolver({
+        key,
+        status: input.status,
+        notes: input.notes
+      }, resolveMetadata)
+    )
   );
+  const reviews = runBatch();
   return {
     updated: reviews.length,
     reviews
