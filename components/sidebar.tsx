@@ -161,9 +161,9 @@ export function Sidebar({ appVersion = getAppVersion() }: { appVersion?: string 
   const pathname = usePathname() ?? "/";
 
   return (
-    <aside className="sticky top-0 hidden h-screen w-64 shrink-0 border-r bg-card md:block">
-      <div className="flex h-full flex-col">
-        <div className="border-b p-5">
+    <aside className="sticky top-0 hidden h-dvh max-h-dvh w-64 shrink-0 self-start overflow-hidden border-r bg-card md:flex md:flex-col">
+      <div className="flex h-full min-h-0 flex-col">
+        <div className="shrink-0 border-b p-5">
           <div className="flex items-center gap-2">
             <TokenTraceLogo className="h-9 w-9 shrink-0" />
             <div>
@@ -172,7 +172,7 @@ export function Sidebar({ appVersion = getAppVersion() }: { appVersion?: string 
             </div>
           </div>
         </div>
-        <nav aria-label="Primary navigation" className="flex-1 overflow-y-auto p-3">
+        <nav aria-label="Primary navigation" className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-3">
           <div className="space-y-4">
             {sidebarSections.map((section) => (
               <section key={section.label} aria-label={`${section.label} navigation`} className="space-y-1">
@@ -191,7 +191,7 @@ export function Sidebar({ appVersion = getAppVersion() }: { appVersion?: string 
             ))}
           </div>
         </nav>
-        <div className="border-t p-4 text-xs text-muted-foreground">
+        <div className="shrink-0 border-t p-4 text-xs text-muted-foreground">
           <div className="mb-2 text-[0.68rem] font-semibold uppercase leading-none tracking-normal text-muted-foreground">
             Local processing
           </div>

@@ -12,18 +12,30 @@ export function LazySettingsSection({
   id,
   title,
   description,
+  forceMount = false,
+  onMounted,
   children
 }: {
   id: string;
   title: string;
   description: string;
+  forceMount?: boolean;
+  onMounted?: () => void;
   children: ReactNode;
 }) {
   const rootRef = useRef<HTMLDivElement | null>(null);
-  const [mounted, setMounted] = useState(false);
+  const reportedRef = useRef(false);
+  const [mounted, setMounted] = useState(forceMount);
+  const isMounted = forceMount || mounted;
 
   useEffect(() => {
-    if (mounted) return undefined;
+    if (!isMounted || reportedRef.current) return;
+    reportedRef.current = true;
+    onMounted?.();
+  }, [isMounted, onMounted]);
+
+  useEffect(() => {
+    if (isMounted) return undefined;
     const root = rootRef.current;
     const win = window as IdleWindow;
     let idleId: number | null = null;
@@ -57,11 +69,11 @@ export function LazySettingsSection({
       if (win.cancelIdleCallback) win.cancelIdleCallback(idleId);
       else window.clearTimeout(idleId);
     };
-  }, [id, mounted]);
+  }, [id, isMounted]);
 
   return (
     <div ref={rootRef} data-settings-lazy-section={id}>
-      {mounted ? (
+      {isMounted ? (
         children
       ) : (
         <Card id={id} className="scroll-mt-28 border-dashed">
