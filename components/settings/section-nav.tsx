@@ -8,7 +8,9 @@ export const SETTINGS_SECTION_IDS = [
   "local-exports"
 ] as const;
 
-const SETTINGS_SECTIONS: Array<{ id: (typeof SETTINGS_SECTION_IDS)[number]; label: string; detail: string }> = [
+export type SettingsSectionId = (typeof SETTINGS_SECTION_IDS)[number];
+
+const SETTINGS_SECTIONS: Array<{ id: SettingsSectionId; label: string; detail: string }> = [
   { id: "scan-controls", label: "Scan Controls", detail: "Run Scan now and review the last result." },
   { id: "custom-folders", label: "Custom Folders", detail: "Add local folders outside the defaults." },
   { id: "import-profiles", label: "Import Profiles", detail: "Preview and enable local log conventions." },
@@ -18,7 +20,11 @@ const SETTINGS_SECTIONS: Array<{ id: (typeof SETTINGS_SECTION_IDS)[number]; labe
   { id: "local-exports", label: "Exports", detail: "Download local reports and evidence." }
 ];
 
-export function SettingsSectionNav() {
+export function SettingsSectionNav({
+  onSelectSection
+}: {
+  onSelectSection?: (id: SettingsSectionId) => void;
+}) {
   return (
     <nav
       aria-label="Settings sections"
@@ -33,6 +39,7 @@ export function SettingsSectionNav() {
             key={section.id}
             href={`#${section.id}`}
             title={section.detail}
+            onClick={() => onSelectSection?.(section.id)}
             className="inline-flex h-8 shrink-0 items-center rounded-md border bg-card px-3 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
           >
             {section.label}

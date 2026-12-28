@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect } from "react";
+import { useCallback } from "react";
 import { CustomFoldersSection } from "@/components/settings/custom-folders-section";
 import { ExportsSection } from "@/components/settings/exports-section";
 import { GuardrailsSection } from "@/components/settings/guardrails-section";
@@ -8,7 +8,7 @@ import { ImportProfilesSection } from "@/components/settings/import-profiles-sec
 import { LazySettingsSection } from "@/components/settings/lazy-settings-section";
 import { PackageTrustSection } from "@/components/settings/package-trust-section";
 import { ScanMemorySection, ScanScheduleSection, ScanSection } from "@/components/settings/scan-section";
-import { SETTINGS_SECTION_IDS, SettingsSectionNav } from "@/components/settings/section-nav";
+import { SettingsSectionNav, type SettingsSectionId } from "@/components/settings/section-nav";
 import { StorageSection } from "@/components/settings/storage-section";
 import type { SettingsPayload, SettingsScanHealth } from "@/components/settings/types";
 import { useFoldersSection } from "@/components/settings/use-folders-section";
@@ -16,10 +16,13 @@ import { useGuardrailsSection } from "@/components/settings/use-guardrails-secti
 import { useImportProfilesSection } from "@/components/settings/use-import-profiles-section";
 import { useScanControlsSection } from "@/components/settings/use-scan-controls-section";
 import { useScanScheduleSection } from "@/components/settings/use-scan-schedule-section";
+import { useSettingsScroll } from "@/components/settings/use-settings-scroll";
 import { useSettingsStatus } from "@/components/settings/use-settings-status";
 import { useStorageSection } from "@/components/settings/use-storage-section";
 
 export type { SettingsPayload, SettingsScanHealth } from "@/components/settings/types";
+
+const LAZY_SECTION_COUNT = 4;
 
 export function SettingsPanel({
   initialSettings,
@@ -49,23 +52,18 @@ export function SettingsPanel({
     })
   });
 
-  useEffect(() => {
-    function scrollToHash() {
-      const id = window.location.hash.slice(1) as (typeof SETTINGS_SECTION_IDS)[number];
-      if (!SETTINGS_SECTION_IDS.includes(id)) return;
-      window.requestAnimationFrame(() => {
-        document.getElementById(id)?.scrollIntoView({ block: "start" });
-      });
-    }
-
-    scrollToHash();
-    window.addEventListener("hashchange", scrollToHash);
-    return () => window.removeEventListener("hashchange", scrollToHash);
+  const scrollToElement = useCallback((id: SettingsSectionId) => {
+    document.getElementById(id)?.scrollIntoView({ block: "start" });
   }, []);
 
+  const { eagerSections, handleLazySectionMounted, handleSelectSection } = useSettingsScroll({
+    lazySectionCount: LAZY_SECTION_COUNT,
+    scrollToElement
+  });
+
   return (
-    <div className="space-y-4">
-      <SettingsSectionNav />
+    <div className="space-y-4 pb-12">
+      <SettingsSectionNav onSelectSection={handleSelectSection} />
 
       <StorageSection
         databasePath={initialSettings.databasePath}
@@ -78,6 +76,8 @@ export function SettingsPanel({
         id="package-trust"
         title="Package Trust"
         description="Runtime and release guarantees for the installed TokenTrace package."
+        forceMount={eagerSections}
+        onMounted={handleLazySectionMounted}
       >
         <PackageTrustSection />
       </LazySettingsSection>
@@ -86,6 +86,8 @@ export function SettingsPanel({
         id="usage-guardrails"
         title="Local Usage Guardrails"
         description="Optional month-to-date limits for local cost and token awareness."
+        forceMount={eagerSections}
+        onMounted={handleLazySectionMounted}
       >
         <GuardrailsSection guardrails={guardrails} />
       </LazySettingsSection>
@@ -100,6 +102,8 @@ export function SettingsPanel({
         id="import-profiles"
         title="Import Profiles"
         description="Safe local log conventions for wrappers and team tools."
+        forceMount={eagerSections}
+        onMounted={handleLazySectionMounted}
       >
         <ImportProfilesSection profiles={importProfiles} isPending={status.isPending} />
       </LazySettingsSection>
@@ -115,6 +119,8 @@ export function SettingsPanel({
         id="local-exports"
         title="Local Exports"
         description="Privacy-safe operating artifacts for reports, evidence, and agent handoff."
+        forceMount={eagerSections}
+        onMounted={handleLazySectionMounted}
       >
         <ExportsSection />
       </LazySettingsSection>

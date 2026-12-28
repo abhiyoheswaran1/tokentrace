@@ -8,12 +8,12 @@
     "url": "https://github.com/abhiyoheswaran1/tokentrace",
     "source": "github"
   },
-  "version": "0.21.5",
+  "version": "0.21.6",
   "packages": [
     {
       "registryType": "npm",
       "identifier": "tokentrace",
-      "version": "0.21.5",
+      "version": "0.21.6",
       "runtimeHint": "npx",
       "packageArguments": [
         {

@@ -4,6 +4,16 @@ All notable changes to TokenTrace are documented here.
 
 ## Unreleased
 
+## [0.21.6] - 2026-12-28
+
+Maintenance mode bug-fix release.
+
+### Fixed
+
+- Fixed `/settings#scan-controls` (and other Settings hash links) landing off-screen after `LazySettingsSection` cards expanded above the anchor; `SettingsPanel` now mounts lazy sections eagerly on hash navigation or section-nav click and waits for all four sections to mount before calling `scrollIntoView`.
+- Clicking a section pill in `SettingsSectionNav` now re-scrolls to that section even when its hash is already active.
+- Hardened the desktop `Sidebar` flex containment on short windows (`h-dvh max-h-dvh self-start overflow-hidden`, `min-h-0 flex-1 overflow-y-auto overscroll-contain`, `shrink-0` header/footer) so the footer remains visible and navigation scrolls independently.
+
 ## [0.21.5] - 2026-12-26
 
 Maintenance-mode security, correctness, and reliability release (Passes 83–100; 18 commits, `177/177` test files, `783/783` tests, zero new features):
