@@ -1,11 +1,13 @@
 name: Security Checks
 
+# On-demand only to avoid duplicating npm ci and checks on every PR/push.
+# Fast IOC + audit checks run inside tests.yml on PRs; run full release checks locally before tagging.
 on:
-  pull_request:
-  push:
-    branches:
-      - main
   workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
@@ -22,7 +24,7 @@ jobs:
         uses: actions/setup-node@v6
         with:
           node-version: "24"
-          package-manager-cache: false
+          cache: npm
 
       - name: Install dependencies
         run: npm ci
