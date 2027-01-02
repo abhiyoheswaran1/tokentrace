@@ -2,18 +2,18 @@
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.abhiyoheswaran1/tokentrace",
   "title": "TokenTrace",
-  "description": "Local-first AI CLI usage analytics: cost, models, sessions. Maintenance mode, security fixes only.",
+  "description": "Local-first AI CLI usage analytics: cost, models, sessions, and metadata-only Baseframe export.",
   "websiteUrl": "https://www.baseframelabs.com/apps/tokentrace",
   "repository": {
     "url": "https://github.com/abhiyoheswaran1/tokentrace",
     "source": "github"
   },
-  "version": "0.21.6",
+  "version": "0.22.0",
   "packages": [
     {
       "registryType": "npm",
       "identifier": "tokentrace",
-      "version": "0.21.6",
+      "version": "0.22.0",
       "runtimeHint": "npx",
       "packageArguments": [
         {

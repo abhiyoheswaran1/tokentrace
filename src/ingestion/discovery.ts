@@ -40,19 +40,56 @@ async function exists(target: string) {
   }
 }
 
-export async function getDefaultSearchRoots(customFolders: string[] = []) {
-  const home = os.homedir();
-  const workingDirectory = process.env.TOKENTRACE_WORKDIR ?? process.cwd();
-  const appDataDir = process.env.TOKENTRACE_APP_DATA_DIR;
+export type DefaultSearchRootsOptions = {
+  homeDir?: string;
+  workingDirectory?: string;
+  platform?: NodeJS.Platform;
+  appDataDir?: string;
+  winAppData?: string;
+};
+
+function cursorGlobalStoragePath(home: string, platform: NodeJS.Platform, winAppData?: string) {
+  if (platform === "darwin") {
+    return path.join(home, "Library", "Application Support", "Cursor", "User", "globalStorage");
+  }
+  if (platform === "win32") {
+    return path.join(
+      winAppData ?? process.env.APPDATA ?? path.join(home, "AppData", "Roaming"),
+      "Cursor",
+      "User",
+      "globalStorage"
+    );
+  }
+  return path.join(home, ".config", "Cursor", "User", "globalStorage");
+}
+
+export async function getDefaultSearchRoots(
+  customFolders: string[] = [],
+  options: DefaultSearchRootsOptions = {}
+) {
+  const home = options.homeDir ?? os.homedir();
+  const workingDirectory =
+    options.workingDirectory ?? process.env.TOKENTRACE_WORKDIR ?? process.cwd();
+  const platform = options.platform ?? process.platform;
+  const appDataDir = options.appDataDir ?? process.env.TOKENTRACE_APP_DATA_DIR;
   const candidates = [
     path.join(home, ".claude"),
     path.join(home, ".config", "claude"),
     path.join(home, ".codex"),
     path.join(home, ".config", "codex"),
     path.join(home, ".openai"),
+    path.join(home, ".gemini"),
+    path.join(home, ".cursor"),
+    cursorGlobalStoragePath(home, platform, options.winAppData),
+    path.join(home, ".opencode"),
+    path.join(home, ".local", "share", "opencode"),
+    path.join(home, ".copilot"),
+    path.join(home, ".config", "github-copilot"),
     path.join(workingDirectory, ".claude"),
     path.join(workingDirectory, ".codex"),
     path.join(workingDirectory, ".openai"),
+    path.join(workingDirectory, ".gemini"),
+    path.join(workingDirectory, ".cursor"),
     path.join(workingDirectory, ".ai"),
     ...(appDataDir ? [path.join(appDataDir, "wrapper-runs")] : []),
     ...customFolders.map(expandHome)

@@ -24,6 +24,7 @@ const VALUE_FLAGS = new Set([
   "--type",
   "--saved",
   "--format",
+  "--out",
   "--source-file",
   "--transcript-path",
   "--interval",
@@ -100,6 +101,12 @@ async function evidence(context: CliContext, args: readonly string[]): Promise<v
   if (await printScriptHelp(context, "evidence", args)) return;
   await initializeDatabase(context, { quiet: true, refreshPrices: false });
   await runNodeScript(context, "evidence", args);
+}
+
+async function exportCommand(context: CliContext, args: readonly string[]): Promise<void> {
+  if (await printScriptHelp(context, "export", args)) return;
+  await initializeDatabase(context, { quiet: true, refreshPrices: false });
+  await runNodeScript(context, "export", args);
 }
 
 async function digest(context: CliContext, args: readonly string[]): Promise<void> {
@@ -372,6 +379,10 @@ export async function runCliCommand(
   }
   if (command === "evidence") {
     await evidence(context, args);
+    return;
+  }
+  if (command === "export") {
+    await exportCommand(context, args);
     return;
   }
   if (command === "digest") {

@@ -23,6 +23,8 @@ Usage:
                           Check whether local evidence is ready before another agent run
   tokentrace evidence --json
                           Print metric evidence trail as JSON
+  tokentrace export --baseframe
+                          Write metadata-only Baseframe cost summary JSON
   tokentrace digest --json
                           Print current-month local usage digest
   tokentrace report --markdown
