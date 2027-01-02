@@ -2,7 +2,12 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { discoverFiles, discoverFilesWithIgnored, expandHome } from "@/src/ingestion/discovery";
+import {
+  discoverFiles,
+  discoverFilesWithIgnored,
+  expandHome,
+  getDefaultSearchRoots
+} from "@/src/ingestion/discovery";
 
 describe("file discovery", () => {
   it("keeps Claude project transcripts and ignores Claude support files", async () => {
@@ -157,5 +162,101 @@ describe("expandHome", () => {
     withPlatform("darwin", () => {
       expect(expandHome("~\\.claude\\session.jsonl")).toBe("~\\.claude\\session.jsonl");
     });
+  });
+});
+
+describe("getDefaultSearchRoots", () => {
+  it("discovers Gemini CLI, Cursor, OpenCode, Copilot, and platform Cursor storage when present", async () => {
+    const homeDir = await fs.mkdtemp(path.join(os.tmpdir(), "tokentrace-home-"));
+    const workingDirectory = await fs.mkdtemp(path.join(os.tmpdir(), "tokentrace-workdir-"));
+    try {
+      const geminiHome = path.join(homeDir, ".gemini");
+      const cursorHome = path.join(homeDir, ".cursor");
+      const opencodeHome = path.join(homeDir, ".opencode");
+      const opencodeShare = path.join(homeDir, ".local", "share", "opencode");
+      const copilotHome = path.join(homeDir, ".copilot");
+      const copilotConfig = path.join(homeDir, ".config", "github-copilot");
+      const cursorMacStorage = path.join(
+        homeDir,
+        "Library",
+        "Application Support",
+        "Cursor",
+        "User",
+        "globalStorage"
+      );
+      const localGemini = path.join(workingDirectory, ".gemini");
+      const localCursor = path.join(workingDirectory, ".cursor");
+
+      await Promise.all(
+        [
+          geminiHome,
+          cursorHome,
+          opencodeHome,
+          opencodeShare,
+          copilotHome,
+          copilotConfig,
+          cursorMacStorage,
+          localGemini,
+          localCursor
+        ].map((dir) => fs.mkdir(dir, { recursive: true }))
+      );
+
+      const roots = await getDefaultSearchRoots([], {
+        homeDir,
+        workingDirectory,
+        platform: "darwin"
+      });
+
+      expect(roots).toEqual(
+        expect.arrayContaining([
+          geminiHome,
+          cursorHome,
+          opencodeHome,
+          opencodeShare,
+          copilotHome,
+          copilotConfig,
+          cursorMacStorage,
+          localGemini,
+          localCursor
+        ])
+      );
+      expect(roots).not.toContain(path.join(homeDir, ".claude"));
+      expect(roots).not.toContain(path.join(homeDir, ".codex"));
+    } finally {
+      await fs.rm(homeDir, { recursive: true, force: true });
+      await fs.rm(workingDirectory, { recursive: true, force: true });
+    }
+  });
+
+  it("uses Linux and Windows Cursor globalStorage locations appropriately", async () => {
+    const homeDir = await fs.mkdtemp(path.join(os.tmpdir(), "tokentrace-cursor-"));
+    const workingDirectory = await fs.mkdtemp(path.join(os.tmpdir(), "tokentrace-cursor-wd-"));
+    try {
+      const linuxStorage = path.join(homeDir, ".config", "Cursor", "User", "globalStorage");
+      const winAppData = path.join(homeDir, "Roaming");
+      const winStorage = path.join(winAppData, "Cursor", "User", "globalStorage");
+      await fs.mkdir(linuxStorage, { recursive: true });
+      await fs.mkdir(winStorage, { recursive: true });
+
+      const linuxRoots = await getDefaultSearchRoots([], {
+        homeDir,
+        workingDirectory,
+        platform: "linux"
+      });
+      const winRoots = await getDefaultSearchRoots([], {
+        homeDir,
+        workingDirectory,
+        platform: "win32",
+        winAppData
+      });
+
+      expect(linuxRoots).toContain(linuxStorage);
+      expect(linuxRoots).not.toContain(winStorage);
+      expect(winRoots).toContain(winStorage);
+      expect(winRoots).not.toContain(linuxStorage);
+    } finally {
+      await fs.rm(homeDir, { recursive: true, force: true });
+      await fs.rm(workingDirectory, { recursive: true, force: true });
+    }
   });
 });

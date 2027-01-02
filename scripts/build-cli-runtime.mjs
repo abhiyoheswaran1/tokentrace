@@ -36,6 +36,7 @@ const entryPoints = {
   digest: "scripts/digest.ts",
   doctor: "scripts/doctor.ts",
   evidence: "scripts/evidence.ts",
+  export: "scripts/export.ts",
   insights: "scripts/insights.ts",
   mcp: "scripts/mcp.ts",
   preflight: "scripts/preflight.ts",

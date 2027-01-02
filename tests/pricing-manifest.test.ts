@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { normalizePricingManifest } from "@/src/lib/pricing-manifest";
+import { getBundledPricingManifest, normalizePricingManifest } from "@/src/lib/pricing-manifest";
 
 describe("pricing manifest normalization", () => {
   it("does not coerce invalid price field types into numeric prices", () => {
@@ -111,5 +111,16 @@ describe("pricing manifest normalization", () => {
         ]
       })
     ).toThrow("Model-rate manifest does not contain any valid model rows.");
+  });
+
+  it("ships a refreshed 2027-01-02 bundled manifest covering key coding-agent models", () => {
+    const bundled = getBundledPricingManifest();
+    const names = new Set(bundled.models.map((model) => model.name));
+
+    expect(bundled.checkedAt).toBe("2027-01-02");
+    expect(names.has("gpt-5.3-codex")).toBe(true);
+    expect(names.has("o3")).toBe(true);
+    expect(names.has("gemini-3-flash")).toBe(true);
+    expect(names.has("claude-sonnet-4.7")).toBe(true);
   });
 });

@@ -4,10 +4,11 @@ import { describe, expect, it } from "vitest";
 import packageJson from "@/package.json";
 
 describe("next release scope", () => {
-  it("documents the 0.21.6 maintenance-mode scroll and layout fix release", () => {
+  it("documents the 0.22.0 active revival release", () => {
     const changelog = fs.readFileSync(path.join(process.cwd(), "CHANGELOG.md"), "utf8");
 
-    expect(packageJson.version).toBe("0.21.6");
+    expect(packageJson.version).toBe("0.22.0");
+    expect(changelog).toContain("## [0.22.0] - 2027-01-02");
     expect(changelog).toContain("## [0.21.6] - 2026-12-28");
     expect(changelog).toContain("## [0.21.5] - 2026-12-26");
     expect(changelog).toContain("## [0.21.4] - 2026-12-23");

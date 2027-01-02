@@ -4,6 +4,20 @@ All notable changes to TokenTrace are documented here.
 
 ## Unreleased
 
+## [0.22.0] - 2027-01-02
+
+Restored TokenTrace to full active support as part of the Baseframe Verify Wave 1 roadmap.
+
+### Added
+
+- **Metadata-only Baseframe cost export (`tokentrace export --baseframe`):** Writes `.baseframe/cost-summary.json` (schema `1.0`, `kind: "baseframe-cost-summary"`) containing aggregate token counts, USD cost estimates, and breakdowns by tool and model. Zero prompts, source code, file paths, or transcript excerpts are included.
+- **Expanded default auto-discovery roots:** `getDefaultSearchRoots()` now automatically detects `~/.gemini`, `~/.cursor`, platform Cursor `globalStorage`, `~/.opencode`, `~/.local/share/opencode`, `~/.copilot`, `~/.config/github-copilot`, and repo-local `.gemini` / `.cursor` directories when present on disk.
+
+### Changed
+
+- **Refreshed bundled model pricing manifest (`checkedAt: 2027-01-02`):** Preserved all 65 existing model entries and added missing coding-agent models including `gpt-5`, `gpt-5-mini`, `gpt-5-nano`, `gpt-5.1`, `gpt-5.1-codex`, `gpt-5.2`, `gpt-5.2-codex`, `gpt-5.3-codex`, `o3`, `o3-mini`, `o3-pro`, `claude-sonnet-4.7` / `claude-sonnet-4-7`, `gemini-3-flash`, `gemini-3-flash-preview`, and `gemini-3.1-pro-preview`.
+- Updated `server.json` description to reflect active full support.
+
 ## [0.21.6] - 2026-12-28
 
 Maintenance mode bug-fix release.
